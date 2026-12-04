@@ -87,7 +87,6 @@ defineExpose({ open, close })
         <label for="challenge-score">挑战分</label>
         <div class="score-input"><input id="challenge-score" v-model="amount" inputmode="decimal" placeholder="输入分数" autocomplete="off" enterkeyhint="done" @focus="fitViewport" required /><span>分</span></div>
         <div class="outcomes"><div>成功<strong>+{{ points(gain) }} 分</strong></div><div>未通过<strong>−{{ points(units) }} 分</strong></div></div>
-        <p class="help">7 个结果（含特码）中出现所选生肖即成功<br />马按 0.7 系数，其他生肖按 1 倍计分</p>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
 
       </form>
