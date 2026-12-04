@@ -8,9 +8,8 @@ export function issueForDate(date) {
 
 // 沿用百分之一单位存储，已有记录只改显示单位，数值不变。
 export function scoreToUnits(value, direction) {
-  if (!/^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/.test(value)) throw new Error('请输入分数，最多两位小数')
-  const [whole, fraction = ''] = value.split('.')
-  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+  if (!/^[0-9]{1,7}$/.test(value)) throw new Error('请输入正整数分数，不能有小数')
+  const cents = Number(value) * 100
   if (cents <= 0 || cents > 100000000) throw new Error('分数须大于 0 且不超过 1,000,000 分')
   return direction === 'win' ? cents : -cents
 }
@@ -23,4 +22,12 @@ export function totals(records) {
     sum.net += r.amount_cents
     return sum
   }, { win: 0, loss: 0, net: 0 })
+}
+
+// 拒绝整次非法输入，避免把粘贴的 1.5 悄悄变成 15。
+export function integerInput(event, previous) {
+  const value = event.target.value
+  if (/^[0-9]{0,7}$/.test(value)) return value
+  event.target.value = previous
+  return previous
 }

@@ -80,8 +80,8 @@ def validate_record(body):
     if type(issue) is not int or not 1 <= issue <= limit:
         raise ValueError(f'期数须为 1～{limit} 的整数')
     amount = body.get('amount_cents')
-    if type(amount) is not int or not 0 < abs(amount) <= 100_000_000:
-        raise ValueError('分数须大于 0 且不超过 1,000,000 分，最多两位小数')
+    if type(amount) is not int or not 0 < abs(amount) <= 100_000_000 or amount % 100 != 0:
+        raise ValueError('分数须大于 0 且不超过 1,000,000 分，只允许整数')
     return day.isoformat(), day.year, issue, amount
 
 
@@ -297,8 +297,8 @@ class Handler(BaseHTTPRequestHandler):
         zodiac, stake = body.get('zodiac'), body.get('stake_cents')
         if not isinstance(zodiac, str) or zodiac not in list(ZODIACS):
             raise ValueError('请选择一个生肖')
-        if type(stake) is not int or not 0 < stake <= 100_000_000:
-            raise ValueError('挑战分须大于 0 且不超过 1,000,000 分，最多两位小数')
+        if type(stake) is not int or not 0 < stake <= 100_000_000 or stake % 100 != 0:
+            raise ValueError('挑战分须大于 0 且不超过 1,000,000 分，只允许整数')
         today = self.server.today(self.server.draws())
         if body.get('date') != today['date'] or body.get('issue') != today['issue']:
             raise ValueError('日期或期数已变更，请重新打开今日挑战')

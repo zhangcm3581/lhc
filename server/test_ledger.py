@@ -98,7 +98,7 @@ class LedgerTest(unittest.TestCase):
 
     def test_validation_and_csrf(self):
         self.login()
-        for changes in ({'amount_cents': 0}, {'amount_cents': 1.2}, {'amount_cents': True}, {'issue': 366}, {'date': '2026-02-30'}, {'date': '2026-2-03'}, {'amount_cents': 100000001}):
+        for changes in ({'amount_cents': 150}, {'amount_cents': -150}, {'amount_cents': 0}, {'amount_cents': 1.2}, {'amount_cents': True}, {'issue': 366}, {'date': '2026-02-30'}, {'date': '2026-2-03'}, {'amount_cents': 100000001}):
             with self.subTest(changes=changes):
                 self.assertEqual(self.request('POST', body=self.record(**changes))[0], 400)
         self.assertEqual(self.request('POST', body=self.record(), origin='https://other.example')[0], 403)
@@ -179,7 +179,7 @@ class LedgerTest(unittest.TestCase):
 
     def test_challenge_validation_duplicate_and_cutoff(self):
         self.login()
-        for change in ({'zodiac': ''}, {'zodiac': '龙马'}, {'stake_cents': True}, {'stake_cents': 0},
+        for change in ({'stake_cents': 150}, {'zodiac': ''}, {'zodiac': '龙马'}, {'stake_cents': True}, {'stake_cents': 0},
                        {'stake_cents': -1}, {'stake_cents': 1.5}, {'stake_cents': 100000001},
                        {'date': '2026-12-03'}, {'issue': 337}):
             self.assertEqual(self.request('POST', 'challenges', self.challenge(**change))[0], 400)

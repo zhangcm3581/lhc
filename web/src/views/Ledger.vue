@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import DatePicker from '../components/DatePicker.vue'
 import ChallengeDialog from '../components/ChallengeDialog.vue'
-import { scoreToUnits, beijingToday, issueForDate, totals } from '../lib/ledger.js'
+import { integerInput, scoreToUnits, beijingToday, issueForDate, totals } from '../lib/ledger.js'
 
 let authEpoch = 0
 const unlocked = ref(false)
@@ -82,7 +82,7 @@ function openEditor(record = null) {
   day.value = record?.date || beijingToday()
   issue.value = record?.issue || issueForDate(day.value)
   direction.value = record && record.amount_cents < 0 ? 'loss' : 'win'
-  amount.value = record ? (Math.abs(record.amount_cents) / 100).toFixed(2) : ''
+  amount.value = record ? String(Math.abs(record.amount_cents) / 100) : ''
   formError.value = ''; notice.value = ''
   editor.value.showModal()
 }
@@ -175,7 +175,7 @@ onUnmounted(() => {
         <div class="form-field"><span class="field-label">日期</span><DatePicker v-model="day" label="记录日期" /></div>
         <label class="form-field" for="ledger-issue"><span>期数</span><input id="ledger-issue" v-model="issue" inputmode="numeric" pattern="[0-9]{1,3}" required /><small class="muted">同一年同一期只能保存一条记录</small></label>
         <div class="direction" role="group" aria-label="加分或扣分"><button type="button" :class="{ chosen: direction === 'win', win: true }" :aria-pressed="direction === 'win'" @click="direction = 'win'">加分</button><button type="button" :class="{ chosen: direction === 'loss', loss: true }" :aria-pressed="direction === 'loss'" @click="direction = 'loss'">扣分</button></div>
-        <label class="form-field" for="ledger-amount"><span>分数（分）</span><input id="ledger-amount" v-model="amount" class="amount digits" inputmode="decimal" placeholder="0.00" required /><small class="muted">选择加分或扣分后，输入分数即可</small></label>
+        <label class="form-field" for="ledger-amount"><span>分数（分）</span><input id="ledger-amount" :value="amount" @input="amount = integerInput($event, amount)" class="amount digits" inputmode="numeric" pattern="[0-9]+" placeholder="输入整数分数" required /><small class="muted">选择加分或扣分后，输入分数即可</small></label>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
         <button class="primary" :disabled="saving">{{ saving ? '正在保存…' : '保存记录' }}</button>
       </fieldset>

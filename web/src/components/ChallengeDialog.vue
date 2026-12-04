@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { scoreToUnits } from '../lib/ledger.js'
+import { integerInput, scoreToUnits } from '../lib/ledger.js'
 
 const props = defineProps({ today: Object, submit: Function })
 const emit = defineEmits(['saved'])
@@ -85,7 +85,7 @@ defineExpose({ open, close })
           <button v-for="z in zodiacs" :key="z" type="button" :class="{ selected: zodiac === z }" :aria-pressed="zodiac === z" @click="zodiac = z"><span>{{ z }}</span><small v-if="z === '马'">系数 0.7</small><i v-if="zodiac === z" aria-hidden="true">✓</i></button>
         </div>
         <label for="challenge-score">挑战分</label>
-        <div class="score-input"><input id="challenge-score" v-model="amount" inputmode="decimal" placeholder="输入分数" autocomplete="off" enterkeyhint="done" @focus="fitViewport" required /><span>分</span></div>
+        <div class="score-input"><input id="challenge-score" :value="amount" @input="amount = integerInput($event, amount)" inputmode="numeric" pattern="[0-9]+" placeholder="输入分数" autocomplete="off" enterkeyhint="done" @focus="fitViewport" required /><span>分</span></div>
         <div class="outcomes"><div>成功<strong>+{{ points(gain) }} 分</strong></div><div>未通过<strong>−{{ points(units) }} 分</strong></div></div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
 
