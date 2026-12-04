@@ -123,3 +123,8 @@ table.data tr:last-child td { border-bottom: 0; }
   .card.tight .scroll-x { margin: 0 -8px; padding: 0 8px; }
   table.data th, table.data td { padding-left: 5px; padding-right: 5px; }
 }
+
+/* 弹窗内部可滚动，背景保持原来的位置；关闭最后一个弹窗后恢复。 */
+html.dialog-open { overflow: hidden; overscroll-behavior: none; }
+html.dialog-open body { position: fixed; top: var(--dialog-scroll-top); left: 0; right: 0; overflow: hidden; }
+dialog { overscroll-behavior: contain; }

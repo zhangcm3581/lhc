@@ -1,5 +1,6 @@
 <script setup>
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { lockDialogBackground } from './lib/dialogScroll.js'
 import { prepare, rangeStart } from './lib/stats.js'
 import { remember, persist } from './lib/format.js'
 import { SHOW_SPECIAL } from './lib/config.js'
@@ -13,6 +14,10 @@ import Structure from './views/Structure.vue'
 import Backtest from './views/Backtest.vue'
 import Materials from './views/Materials.vue'
 import Ledger from './views/Ledger.vue'
+
+let unlockDialogBackground
+onMounted(() => { unlockDialogBackground = lockDialogBackground() })
+onUnmounted(() => unlockDialogBackground?.())
 
 const TABS = [
   { key: 'dash', label: '看板', comp: Dashboard },
