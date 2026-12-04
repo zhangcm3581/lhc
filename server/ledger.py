@@ -3,7 +3,8 @@
 import argparse
 from collections import defaultdict, deque
 from contextlib import closing, contextmanager
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 import hashlib
 import hmac
 from http.cookies import SimpleCookie
@@ -20,6 +21,16 @@ from urllib.parse import urlsplit
 
 SESSION_SECONDS = 12 * 60 * 60
 PIN_ROUNDS = 200_000
+ZODIACS = "鼠牛虎兔龙蛇马羊猴鸡狗猪"
+
+
+def beijing_now():
+    return datetime.now(ZoneInfo("Asia/Shanghai"))
+
+
+def challenge_gain(stake, zodiac):
+    # 百分之一分为单位，四舍五入，不使用浮点数计算。
+    return (stake * 7 + 5) // 10 if zodiac == "马" else stake
 
 
 def pin_hash(pin, salt):
@@ -43,6 +54,14 @@ def init_storage(directory, pin=None):
             issue INTEGER NOT NULL, amount_cents INTEGER NOT NULL,
             revision INTEGER NOT NULL DEFAULT 1,
             UNIQUE(year, issue))''')
+        columns = {row[1] for row in db.execute('PRAGMA table_info(records)')}
+        for name, definition in {
+            'kind': "TEXT NOT NULL DEFAULT 'manual'",
+            'zodiac': 'TEXT', 'stake_cents': 'INTEGER',
+            'status': "TEXT NOT NULL DEFAULT 'manual'",
+        }.items():
+            if name not in columns:
+                db.execute(f'ALTER TABLE records ADD COLUMN {name} {definition}')
     os.chmod(directory / 'ledger.sqlite3', 0o600)
 
 
@@ -69,13 +88,69 @@ def validate_record(body):
 class LedgerServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, directory):
+    def __init__(self, address, directory, draws_path=Path("/opt/lhc-data/draws.json")):
         self.directory = directory
+        self.draws_path = draws_path
+        self.last_sync = 0
         self.credentials = json.loads((directory / 'pin.json').read_text())
         self.sessions = {}
         self.attempts = defaultdict(deque)
         self.lock = threading.Lock()
         super().__init__(address, Handler)
+
+    def draws(self):
+        try:
+            data = json.loads(self.draws_path.read_text())
+            if not isinstance(data, list):
+                raise ValueError('结果数据格式不正确')
+            result = {}
+            for row in data:
+                if not isinstance(row, dict):
+                    continue
+                day = date.fromisoformat(row['date'])
+                nums, zodiacs = row.get('nums'), row.get('zodiacs')
+                if (type(row.get('issue')) is int and isinstance(nums, list) and len(nums) == 7
+                        and all(type(n) is int and 1 <= n <= 49 for n in nums)
+                        and len(set(nums)) == 7 and isinstance(zodiacs, str)
+                        and len(zodiacs) == 7 and all(z in ZODIACS for z in zodiacs)):
+                    result[(day.year, row['issue'])] = zodiacs
+            return result
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ValueError('结果数据暂不可用，请稍后再试') from None
+
+    def today(self, draws):
+        now = beijing_now()
+        day = now.date()
+        issue = day.timetuple().tm_yday
+        reason = ''
+        if (day.year, issue) in draws:
+            reason = '本期结果已公布，请明天再来'
+        elif (now.hour, now.minute) >= (21, 30):
+            reason = '今日挑战已截止，请明天再来'
+        return {'date': day.isoformat(), 'issue': issue, 'reason': reason}
+
+    def sync_results(self):
+        with self.database() as db:
+            pending = db.execute("SELECT * FROM records WHERE status='pending'").fetchall()
+            if not pending:
+                return
+            draws = self.draws()
+            for row in pending:
+                zodiacs = draws.get((row['year'], row['issue']))
+                if zodiacs is None:
+                    continue
+                success = row['zodiac'] in zodiacs
+                score = challenge_gain(row['stake_cents'], row['zodiac']) if success else -row['stake_cents']
+                db.execute("UPDATE records SET amount_cents=?, status=?, revision=revision+1 WHERE id=? AND status='pending'",
+                           (score, 'won' if success else 'lost', row['id']))
+
+    def service_actions(self):
+        if time.monotonic() - self.last_sync >= 30:
+            self.last_sync = time.monotonic()
+            try:
+                self.sync_results()
+            except (ValueError, sqlite3.Error) as exc:
+                print(f'自动更新挑战稍后重试：{exc}', flush=True)
 
     @contextmanager
     def database(self):
@@ -170,9 +245,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.sessions.pop(self.token(), None)
             self.respond(200, {'ok': True}, self.cookie())
         elif path == '/api/ledger/records' and self.command == 'GET':
+            try:
+                self.server.sync_results()
+                today = self.server.today(self.server.draws())
+            except ValueError as exc:
+                today = self.server.today({})
+                today['reason'] = str(exc)
             with self.server.database() as db:
                 rows = db.execute('SELECT * FROM records ORDER BY date DESC, issue DESC').fetchall()
-            self.respond(200, {'records': [dict(row) for row in rows]})
+            if any(row['year'] == int(today['date'][:4]) and row['issue'] == today['issue'] for row in rows):
+                today['reason'] = '本期已有记录，每期只能保存一条'
+            self.respond(200, {'records': [dict(row) for row in rows], 'today': today})
+        elif path == '/api/ledger/challenges' and self.command == 'POST':
+            self.write_challenge(body)
         elif path == '/api/ledger/records' and self.command == 'POST':
             self.write_record(body)
         elif re.fullmatch(r'/api/ledger/records/\d+', path) and self.command == 'PUT':
@@ -208,6 +293,29 @@ class Handler(BaseHTTPRequestHandler):
             self.server.sessions[token] = now + SESSION_SECONDS
         self.respond(200, {'ok': True}, self.cookie(token, SESSION_SECONDS))
 
+    def write_challenge(self, body):
+        zodiac, stake = body.get('zodiac'), body.get('stake_cents')
+        if not isinstance(zodiac, str) or zodiac not in list(ZODIACS):
+            raise ValueError('请选择一个生肖')
+        if type(stake) is not int or not 0 < stake <= 100_000_000:
+            raise ValueError('挑战分须大于 0 且不超过 1,000,000 分，最多两位小数')
+        today = self.server.today(self.server.draws())
+        if body.get('date') != today['date'] or body.get('issue') != today['issue']:
+            raise ValueError('日期或期数已变更，请重新打开今日挑战')
+        if today['reason']:
+            self.respond(409, {'error': today['reason']})
+            return
+        year = int(today['date'][:4])
+        try:
+            with self.server.database() as db:
+                cursor = db.execute("INSERT INTO records(date, year, issue, amount_cents, kind, zodiac, stake_cents, status) VALUES (?, ?, ?, 0, 'challenge', ?, ?, 'pending')",
+                                    (today['date'], year, today['issue'], zodiac, stake))
+                record = dict(db.execute('SELECT * FROM records WHERE id=?', (cursor.lastrowid,)).fetchone())
+        except sqlite3.IntegrityError:
+            self.respond(409, {'error': f"{year} 年第 {today['issue']} 期已有记录，不能重复保存。"})
+            return
+        self.respond(200, {'record': record})
+
     def write_record(self, body, record_id=None):
         values = validate_record(body)
         try:
@@ -219,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
                     revision = body.get('revision')
                     if type(revision) is not int or revision < 1:
                         raise ValueError('记录版本不正确，请刷新后重试')
-                    cursor = db.execute('UPDATE records SET date=?, year=?, issue=?, amount_cents=?, revision=revision+1 WHERE id=? AND revision=?', (*values, record_id, revision))
+                    cursor = db.execute('UPDATE records SET date=?, year=?, issue=?, amount_cents=?, revision=revision+1 WHERE id=? AND revision=? AND kind="manual"', (*values, record_id, revision))
                     if cursor.rowcount == 0:
                         self.respond(409, {'error': '记录已被其他设备修改，请刷新记录后重新编辑'})
                         return
@@ -234,6 +342,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--storage', type=Path, default=Path('/opt/lhc-private'))
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--draws', type=Path, default=Path('/opt/lhc-data/draws.json'))
     parser.add_argument('--init-pin', action='store_true', help='从标准输入读取首次验证码，已有配置不覆盖')
     args = parser.parse_args()
     os.umask(0o077)
@@ -242,7 +351,7 @@ def main():
         init_storage(args.storage, sys.stdin.read().strip())
         return
     init_storage(args.storage)
-    LedgerServer(('127.0.0.1', args.port), args.storage).serve_forever()
+    LedgerServer(('127.0.0.1', args.port), args.storage, args.draws).serve_forever()
 
 
 if __name__ == '__main__':

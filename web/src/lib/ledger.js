@@ -17,6 +17,7 @@ export function scoreToUnits(value, direction) {
 
 export function totals(records) {
   return records.reduce((sum, r) => {
+    if (r.status === 'pending') return sum
     if (r.amount_cents > 0) sum.win += r.amount_cents
     else sum.loss -= r.amount_cents
     sum.net += r.amount_cents

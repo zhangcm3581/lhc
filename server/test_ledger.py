@@ -1,10 +1,14 @@
 import concurrent.futures
 import http.client
 import json
+import sqlite3
 from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from ledger import LedgerServer, init_storage
 
@@ -14,7 +18,12 @@ class LedgerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.directory = Path(self.tmp.name)
         init_storage(self.directory, '123456')
-        self.server = LedgerServer(('127.0.0.1', 0), self.directory)
+        self.draws = self.directory / 'draws.json'
+        self.draws.write_text('[]')
+        self.server = LedgerServer(('127.0.0.1', 0), self.directory, self.draws)
+        self.clock = patch('ledger.beijing_now', return_value=datetime(2026, 12, 4, 16, tzinfo=ZoneInfo('Asia/Shanghai')))
+        self.clock.start()
+        self.addCleanup(self.clock.stop)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.cookie = ''
@@ -117,6 +126,87 @@ class LedgerTest(unittest.TestCase):
         init_storage(self.directory, '654321')
         self.assertEqual((self.directory / 'pin.json').read_text(), original)
         self.assertEqual(len(self.request('GET')[1]['records']), 1)
+
+    def test_upgrade_original_schema_preserves_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            with sqlite3.connect(path / 'ledger.sqlite3') as db:
+                db.execute('CREATE TABLE records(id INTEGER PRIMARY KEY, date TEXT NOT NULL, year INTEGER NOT NULL, issue INTEGER NOT NULL, amount_cents INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 1, UNIQUE(year,issue))')
+                db.execute("INSERT INTO records VALUES(9,'2026-12-01',2026,335,250000,3)")
+            init_storage(path, '123456')
+            init_storage(path)
+            with sqlite3.connect(path / 'ledger.sqlite3') as db:
+                self.assertEqual(db.execute('SELECT id,amount_cents,revision,kind,status FROM records').fetchone(), (9,250000,3,'manual','manual'))
+
+    def challenge(self, **changes):
+        return {'date': '2026-12-04', 'issue': 338, 'zodiac': '龙', 'stake_cents': 50000, **changes}
+
+    def publish(self, zodiacs='鼠牛虎兔蛇羊龙', **changes):
+        self.draws.write_text(json.dumps([{'date': '2026-12-04', 'issue': 338,
+                                         'nums': [1, 2, 3, 4, 5, 6, 7], 'zodiacs': zodiacs, **changes}]))
+
+    def test_challenge_auto_result_including_special_is_idempotent(self):
+        self.login()
+        self.request('POST', body=self.record())
+        status, data, _ = self.request('POST', 'challenges', self.challenge())
+        self.assertEqual(status, 200)
+        record = data['record']
+        self.assertEqual((record['status'], record['amount_cents']), ('pending', 0))
+        self.assertEqual(self.request('POST', 'challenges', self.challenge())[0], 409)
+        self.assertEqual(self.request('PUT', f"records/{record['id']}", self.record(revision=1))[0], 409)
+        self.publish()
+        self.server.service_actions()  # 无需页面访问也会更新。
+        for _ in range(2):
+            rows = self.request('GET')[1]['records']
+            self.assertEqual((rows[0]['status'], rows[0]['amount_cents'], rows[0]['revision']), ('won', 50000, 2))
+            self.assertEqual(rows[1]['amount_cents'], 15000)
+        init_storage(self.directory)
+        self.assertEqual(self.request('GET')[1]['records'][0]['amount_cents'], 50000)
+
+    def test_horse_gain_and_loss_and_rounding(self):
+        from ledger import challenge_gain
+        self.assertEqual(challenge_gain(50000, '马'), 35000)
+        self.assertEqual(challenge_gain(15, '马'), 11)
+        self.login()
+        self.request('POST', 'challenges', self.challenge(zodiac='马'))
+        self.publish('鼠牛虎兔蛇羊马')
+        self.assertEqual(self.request('GET')[1]['records'][0]['amount_cents'], 35000)
+        with self.server.database() as db:
+            db.execute("UPDATE records SET status='pending', amount_cents=0")
+        self.publish()
+        row = self.request('GET')[1]['records'][0]
+        self.assertEqual((row['status'], row['amount_cents']), ('lost', -50000))
+
+    def test_challenge_validation_duplicate_and_cutoff(self):
+        self.login()
+        for change in ({'zodiac': ''}, {'zodiac': '龙马'}, {'stake_cents': True}, {'stake_cents': 0},
+                       {'stake_cents': -1}, {'stake_cents': 1.5}, {'stake_cents': 100000001},
+                       {'date': '2026-12-03'}, {'issue': 337}):
+            self.assertEqual(self.request('POST', 'challenges', self.challenge(**change))[0], 400)
+        self.request('POST', body=self.record(date='2026-12-04', issue=338))
+        self.assertEqual(self.request('POST', 'challenges', self.challenge())[0], 409)
+        with patch('ledger.beijing_now', return_value=datetime(2026, 12, 4, 21, 30, tzinfo=ZoneInfo('Asia/Shanghai'))):
+            self.assertEqual(self.request('POST', 'challenges', self.challenge())[0], 409)
+        self.publish()
+        self.assertEqual(self.request('POST', 'challenges', self.challenge())[0], 409)
+
+    def test_concurrent_challenges_and_incomplete_source(self):
+        self.login()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(lambda _: self.request('POST', 'challenges', self.challenge())[0], range(2)))
+        self.assertEqual(sorted(statuses), [200, 409])
+        self.publish(zodiacs='鼠牛虎兔蛇羊')
+        self.assertEqual(self.request('GET')[1]['records'][0]['status'], 'pending')
+        self.publish(issue=337)
+        self.assertEqual(self.request('GET')[1]['records'][0]['status'], 'pending')
+        self.draws.write_text('{')
+        self.assertEqual(self.request('GET')[1]['records'][0]['status'], 'pending')
+        self.assertEqual(self.request('POST', 'challenges', self.challenge())[0], 400)
+        self.publish()
+        with patch('ledger.beijing_now', return_value=datetime(2027, 1, 1, 10, tzinfo=ZoneInfo('Asia/Shanghai'))):
+            data = self.request('GET')[1]
+            self.assertEqual(data['records'][0]['status'], 'won')
+            self.assertEqual((data['today']['date'], data['today']['issue']), ('2027-01-01', 1))
 
     def test_pin_attempts_limited(self):
         for _ in range(5):

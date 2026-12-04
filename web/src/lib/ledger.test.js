@@ -13,3 +13,7 @@ test('期数默认值正确处理闰年和跨年', () => {
   assert.equal(issueForDate('2024-12-31'), 366)
   assert.equal(issueForDate('2027-01-01'), 1)
 })
+
+test('进行中的挑战不计入累计和净得分，历史手动记录保留', () => {
+  assert.deepEqual(totals([{ amount_cents: 50000, status: 'pending' }, { amount_cents: 35000, status: 'won' }, { amount_cents: -50000, status: 'lost' }, { amount_cents: 200000 }]), { win: 235000, loss: 50000, net: 185000 })
+})

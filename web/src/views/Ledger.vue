@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import DatePicker from '../components/DatePicker.vue'
+import ChallengeDialog from '../components/ChallengeDialog.vue'
 import { scoreToUnits, beijingToday, issueForDate, totals } from '../lib/ledger.js'
 
 let authEpoch = 0
@@ -16,6 +17,10 @@ const all = ref(false)
 const refreshing = ref(false)
 const synced = ref('')
 const editor = ref()
+const challenge = ref()
+const today = ref(null)
+const pending = computed(() => filtered.value.filter(r => r.status === 'pending').reduce((sum, r) => sum + r.stake_cents, 0))
+const statusText = r => ({ pending: '进行中', won: '挑战成功', lost: '未通过', manual: '手动' }[r.status] || '手动')
 const editing = ref(null)
 const day = ref(beijingToday())
 const issue = ref(issueForDate(day.value))
@@ -35,7 +40,7 @@ async function api(path, method = 'GET', body) {
   let data
   try { data = await res.json() } catch { throw new Error('记录服务暂未就绪，请稍后重试') }
   if (!res.ok) {
-    if (res.status === 401 && path !== 'login') { unlocked.value = false; records.value = []; editor.value?.close() }
+    if (res.status === 401 && path !== 'login') { unlocked.value = false; records.value = []; editor.value?.close(); challenge.value?.close() }
     throw Object.assign(new Error(data.error || '请求失败，请稍后重试'), { status: res.status })
   }
   return data
@@ -48,6 +53,7 @@ async function refresh(initial = false) {
     const data = await api('records')
     if (epoch !== authEpoch) return
     records.value = data.records
+    today.value = data.today
     unlocked.value = true
     error.value = ''
     synced.value = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit' }).format(new Date())
@@ -79,6 +85,16 @@ function openEditor(record = null) {
   amount.value = record ? (Math.abs(record.amount_cents) / 100).toFixed(2) : ''
   formError.value = ''; notice.value = ''
   editor.value.showModal()
+}
+async function openChallenge() {
+  await refresh()
+  if (error.value || !unlocked.value || !today.value || today.value.reason) return
+  challenge.value.open()
+}
+async function challengeSaved(record) {
+  month.value = record.date.slice(0, 7); all.value = false
+  notice.value = '今日挑战已保存，结果同步后自动更新得分'
+  await refresh()
 }
 function closeEditor() { if (!saving.value) editor.value.close() }
 async function save() {
@@ -135,12 +151,22 @@ onUnmounted(() => {
     <section class="card">
       <div class="filters"><div class="scope-toggle"><button :class="{ active: !all }" @click="all = false">按月</button><button :class="{ active: all }" @click="all = true">全部</button></div><DatePicker v-model="month" mode="month" label="统计年月" /></div>
       <div class="summary" :class="{ negative: summary.net < 0 }"><div class="small muted">{{ all ? '全部记录' : `${month.replace('-', ' 年 ')} 月` }} · 净得分</div><strong class="net digits">{{ signed(summary.net) }}</strong><div class="summary-parts"><div><span>累计加分</span><strong class="win digits">{{ points(summary.win) }} 分</strong></div><div><span>累计扣分</span><strong class="loss digits">{{ points(summary.loss) }} 分</strong></div></div></div>
+      <p v-if="pending" class="pending-help small muted">进行中 {{ points(pending) }} 分 · 暂不计入净得分</p>
     </section>
-    <div class="list-title"><h2 class="card-title">分数明细 <span class="small muted">共 {{ filtered.length }} 条</span></h2><button class="primary add" @click="openEditor()">＋ 记一笔</button></div>
-    <section class="card entries">
-      <div v-if="!filtered.length" class="empty"><p>这个{{ all ? '记录列表' : '月份' }}还没有记录</p><span class="small muted">点击「记一笔」，输入日期、期数和加减分数</span></div>
-      <div v-for="r in filtered" :key="r.id" class="entry"><div><strong>第 {{ r.issue }} 期</strong><div class="small muted">{{ r.date }}</div></div><strong class="entry-amount digits" :class="r.amount_cents > 0 ? 'win' : 'loss'">{{ signed(r.amount_cents) }}</strong><span class="outcome" :class="r.amount_cents > 0 ? 'win' : 'loss'">{{ r.amount_cents > 0 ? '加分' : '扣分' }}</span><button class="edit" :aria-label="`编辑 ${r.year} 年第 ${r.issue} 期`" @click="openEditor(r)">编辑</button></div>
+    <div class="list-title"><h2 class="card-title">挑战记录 <span class="small muted">共 {{ filtered.length }} 条</span></h2><button class="primary add" :disabled="refreshing || !today || !!today.reason" @click="openChallenge">＋ 今日挑战</button></div>
+    <p v-if="today?.reason" class="small muted">{{ today.reason }}</p>
+    <section class="challenge-entries">
+      <div v-if="!filtered.length" class="card empty"><p>这个{{ all ? '记录列表' : '月份' }}还没有记录</p><span class="small muted">选择今日生肖与挑战分，结果同步后自动计分</span></div>
+      <article v-for="r in filtered" :key="r.id" class="card challenge-entry">
+        <div class="record-head"><strong>{{ r.kind === 'challenge' ? `第 ${r.issue} 期 · ${r.date.slice(5)}` : '历史手动记录' }}</strong><span class="status" :class="r.status">{{ statusText(r) }}</span></div>
+        <template v-if="r.kind === 'challenge'">
+          <div class="record-zodiac">生肖 <strong>{{ r.zodiac }}</strong><span v-if="r.zodiac === '马'" class="small muted"> · 系数 0.7</span></div>
+          <div class="record-scores"><div><span>挑战分</span><strong>{{ points(r.stake_cents) }} 分</strong></div><div><span>得分变化</span><strong :class="r.status === 'pending' ? 'muted' : r.status === 'won' ? 'win' : 'loss'">{{ r.status === 'pending' ? '待揭晓' : signed(r.amount_cents) }}</strong></div></div>
+        </template>
+        <div v-else class="manual-row"><span class="small muted">第 {{ r.issue }} 期 · {{ r.date }}</span><strong :class="r.amount_cents > 0 ? 'win' : 'loss'">{{ signed(r.amount_cents) }}</strong><button class="edit" :aria-label="`编辑 ${r.year} 年第 ${r.issue} 期`" @click="openEditor(r)">编辑</button></div>
+      </article>
     </section>
+    <ChallengeDialog ref="challenge" :today="today" :submit="body => api('challenges', 'POST', body)" @saved="challengeSaved" />
   </template>
   <dialog ref="editor" class="editor" aria-labelledby="ledger-editor-title" @cancel="saving && $event.preventDefault()" @click="$event.target === editor && closeEditor()">
     <div class="editor-head"><h2 id="ledger-editor-title">{{ editing ? '编辑记录' : '记录分数' }}</h2><button class="close" aria-label="关闭记录编辑" :disabled="saving" @click="closeEditor">×</button></div>
@@ -188,4 +214,7 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }.form-field { min-width: 0; display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }.form-field > span { font-weight: 600; }.form-field small { font-size: 12px; }.amount { font-size: 28px; font-weight: 600; }
 .direction { display: flex; gap: 10px; margin: 8px 0 20px; }.direction button { flex: 1; border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; padding: 10px; font-weight: 600; font-size: 22px; }.direction button.chosen { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }.save-help { text-align: center; margin: 12px 0 0; }
 @media (max-width: 400px) { .entry { gap: 6px; }.entry-amount { font-size: 17px; }.editor { padding: 18px; }.filters { gap: 8px; }.scope-toggle button { padding: 7px 9px; } }
+.pending-help { text-align: center; margin: 12px 0 0; }
+.challenge-entries { display: grid; gap: 10px; }.challenge-entry { margin: 0; padding: 16px 20px; }.record-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }.status { font-size: 12px; border: 1px solid currentColor; padding: 2px 10px; border-radius: 8px; white-space: nowrap; color: var(--ink-2); }.status.pending { color: var(--accent); background: var(--accent-soft); }.status.won { color: var(--good); }.status.lost { color: var(--hot); }.record-zodiac { font-size: 14px; margin: 6px 0 12px; color: var(--ink-2); }.record-zodiac strong { color: var(--ink); }.record-scores { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); padding-top: 10px; }.record-scores > div { display: flex; justify-content: center; align-items: baseline; gap: 8px; min-width: 0; }.record-scores > div + div { border-left: 1px solid var(--line); }.record-scores span { font-size: 12px; color: var(--ink-2); }.record-scores strong { overflow-wrap: anywhere; }.manual-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }.manual-row > strong { margin-left: auto; }
+@media(max-width: 400px) { .challenge-entry { padding: 14px; }.record-scores > div { gap: 5px; }.record-scores strong { font-size: 14px; }.manual-row { flex-wrap: wrap; } }
 </style>
