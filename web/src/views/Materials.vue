@@ -2,9 +2,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { pad } from '../lib/zodiac.js'
 import DrawBalls from '../components/DrawBalls.vue'
+import MaterialStats from '../components/MaterialStats.vue'
+import Seg from '../components/Seg.vue'
 
 const props = defineProps({ draws: Array, drawError: String })
 
+const view = ref('detail')
+function showDetail(value) { issue.value = value; view.value = 'detail' }
 const records = ref([])
 const loading = ref(true)
 const error = ref('')
@@ -76,6 +80,9 @@ const hit = row => row.result && (row.zodiacs.length ? row.zodiacs.includes(row.
   </section>
   <section v-else-if="!records.length" class="card muted">暂无已保存资料。</section>
   <template v-else>
+    <div class="view-switch"><Seg v-model="view" block :options="[{value:'detail',label:'单期资料'},{value:'stats',label:'对错统计'}]" /></div>
+    <MaterialStats v-if="view === 'stats'" v-model:year="year" :records="records" :draws="draws" :draw-error="drawError" @select="showDetail" />
+    <template v-else>
     <section class="card">
       <div class="card-head">
         <h2 class="card-title">历史期数 <span class="count">共 {{ issues.length }} 期</span></h2>
@@ -148,10 +155,12 @@ const hit = row => row.result && (row.zodiacs.length ? row.zodiacs.includes(row.
         <a :href="selected.source" target="_blank" rel="noopener noreferrer">查看资料来源 ↗</a>
       </div>
     </section>
+    </template>
   </template>
 </template>
 
 <style scoped>
+.view-switch { margin-bottom: 14px; }
 .year { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
 select { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
 .count { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
