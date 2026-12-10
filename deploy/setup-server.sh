@@ -5,13 +5,13 @@
 #   sudo bash deploy/setup-server.sh 你的SendKey   开启 / 更换微信推送（Server酱）
 #   sudo bash deploy/setup-server.sh none         关闭微信推送
 # 不带参数重新运行时会保留已设置的 SendKey。
-# 端口默认 8091，要换端口：sudo LHC_PORT=8092 bash deploy/setup-server.sh
+# 端口默认 3000，要换端口：sudo LHC_PORT=8092 bash deploy/setup-server.sh
 # 可以重复运行，不会产生重复配置。
 set -euo pipefail
 
 APP=$(cd "$(dirname "$0")/.." && pwd) # 仓库目录（一般是 /opt/lhc）
 DATA=/opt/lhc-data                     # 每天抓取的数据和日志，放在仓库外，git pull 不会冲突
-PORT="${LHC_PORT:-8091}"
+PORT="${LHC_PORT:-3000}"
 RUN_USER="${SUDO_USER:-root}" # 定时抓取以登录用户身份运行，和 git pull 的用户一致
 SITE=/etc/nginx/sites-available/lhc
 LINK=/etc/nginx/sites-enabled/lhc

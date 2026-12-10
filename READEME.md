@@ -77,7 +77,7 @@ npm test                          # 统计逻辑测试
 ## 部署到 Ubuntu 服务器（git + IP 端口访问）
 
 代码放在 GitHub，服务器上 `git pull`。打包好的网页 `web/dist` 也提交到仓库，服务器不需要装 Node。
-网站用 **8091** 端口，单独一个 nginx 站点（`/etc/nginx/sites-available/lhc`），不会改动服务器上已有的其他站点。
+网站用 **3000** 端口，单独一个 nginx 站点（`/etc/nginx/sites-available/lhc`），不会改动服务器上已有的其他站点。
 
 | 位置 | 内容 |
 |---|---|
@@ -93,7 +93,7 @@ git clone git@github.com:你的账号/仓库.git /opt/lhc
 cd /opt/lhc && sudo bash deploy/setup-server.sh            # 要开微信推送就在后面加 SendKey
 ```
 
-然后在云服务商控制台的安全组里放行 **TCP 8091**，浏览器打开 `http://服务器公网IP:8091`。
+然后在云服务商控制台的安全组里放行 **TCP 3000**，浏览器打开 `http://服务器公网IP:3000`。
 
 初始化脚本会：检查依赖（已装的不重装）→ 检查能否访问数据源 → 检查端口没被占用 → 准备 `/opt/lhc-data`（首次用仓库里的 `data/draws.json` 作为初始数据）→ 新增 nginx 站点（`nginx -t` 不通过会自动撤回）→ 抓一次最新数据、设置定时任务 → ufw 开着就放行端口。
 端口被占用时换一个：`sudo LHC_PORT=8092 bash deploy/setup-server.sh`。
