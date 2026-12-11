@@ -4,6 +4,7 @@ import { pad } from '../lib/zodiac.js'
 import DrawBalls from '../components/DrawBalls.vue'
 import MaterialStats from '../components/MaterialStats.vue'
 import Seg from '../components/Seg.vue'
+import { materialResult } from '../lib/materials.js'
 
 const props = defineProps({ draws: Array, drawError: String })
 
@@ -48,7 +49,8 @@ const displayRows = computed(() => {
   const rows = selected.value?.rows ?? []
   return [...rows.slice(0, 6).reverse(), ...rows.slice(6)]
 })
-const result = computed(() => selected.value?.rows[0].result)
+const syncedResult = record => materialResult(record, props.draws)
+const result = computed(() => syncedResult(selected.value))
 const stamp = value => value?.replace('T', ' ').replace(/\+08:00$/, '')
 watch(year, () => { issue.value = issues.value[0]?.issue ?? 0 })
 
@@ -70,7 +72,7 @@ async function load() {
   }
 }
 onMounted(load)
-const hit = row => row.result && (row.zodiacs.length ? row.zodiacs.includes(row.result.zodiac) : row.numbers.includes(row.result.number))
+const hit = row => result.value && (row.zodiacs.length ? row.zodiacs.includes(result.value.zodiac) : row.numbers.includes(result.value.number))
 </script>
 
 <template>
@@ -103,7 +105,7 @@ const hit = row => row.result && (row.zodiacs.length ? row.zodiacs.includes(row.
         <div class="picker-options" @keydown="moveOption">
           <button v-for="r in issues" :key="r.issue" class="issue-option" :aria-pressed="issue === r.issue" @click="chooseIssue(r.issue)">
             <strong>第 {{ r.issue }} 期</strong><span class="option-date">{{ r.date.slice(5).replace('-', ' / ') }}</span>
-            <span class="option-status">{{ r.rows[0].result ? '已开奖' : '待开奖' }}</span>
+            <span class="option-status">{{ syncedResult(r) ? '已开奖' : '待开奖' }}</span>
             <span class="option-check" aria-hidden="true">{{ issue === r.issue ? '✓' : '' }}</span>
           </button>
         </div>
@@ -123,7 +125,7 @@ const hit = row => row.result && (row.zodiacs.length ? row.zodiacs.includes(row.
           <h2 class="card-title">{{ selected.year }} 年 · 第 {{ selected.issue }} 期</h2>
           <p class="date muted small">{{ selected.date }}（按期号推算）</p>
         </div>
-        <div class="result"><span class="muted small">原站开奖</span><strong>{{ result ? `${result.zodiac} ${pad(result.number)}` : '待开奖' }}</strong></div>
+        <div class="result"><span class="muted small">同步开奖（特码）</span><strong>{{ result ? `${result.zodiac} ${pad(result.number)}` : '待开奖' }}</strong></div>
       </div>
       <div class="comparison-draw">
         <p class="small muted">平码（含特码）</p>
@@ -137,19 +139,19 @@ const hit = row => row.result && (row.zodiacs.length ? row.zodiacs.includes(row.
             <th scope="row">{{ row.label }}</th>
             <td>
               <div class="tokens">
-                <span v-for="z in row.zodiacs" :key="z" class="token" :class="{ matched: row.result?.zodiac === z }">{{ z }}</span>
-                <span v-if="row.label === '一肖'" class="main-pick">主博 {{ pad(row.numbers[0]) }}</span>
-                <template v-else><span v-for="n in row.numbers" :key="n" class="token digits" :class="{ matched: row.result?.number === n }">{{ pad(n) }}</span></template>
+                <span v-for="z in row.zodiacs" :key="z" class="token" :class="{ matched: result?.zodiac === z }">{{ z }}</span>
+                <span v-if="row.label === '一肖'" class="main-pick">{{ row.numbers.length ? '主博 ' + pad(row.numbers[0]) : '主博号码异常（原文：' + row.content + '）' }}</span>
+                <template v-else><span v-for="n in row.numbers" :key="n" class="token digits" :class="{ matched: result?.number === n }">{{ pad(n) }}</span></template>
               </div>
             </td>
-            <td><span v-if="!row.result" class="muted">待开奖</span><span v-else class="outcome" :class="{ won: hit(row) }">{{ hit(row) ? '命中' : '未中' }}</span></td>
+            <td><span v-if="!result" class="muted">待开奖</span><span v-else class="outcome" :class="{ won: hit(row) }">{{ hit(row) ? '命中' : '未中' }}</span></td>
           </tr>
         </tbody>
       </table>
       <div class="archive-note small muted">
         <details><summary>采集时间说明</summary><p>北京时间 10:00、12:00、13:00 补预测，21:29 补抓；21:34 起每半小时按需补结果，跨日继续，直到补齐。已有预测或结果不重复请求。</p></details>
         <p>预测保存于 {{ stamp(selected.captured_at) }}（北京时间）</p>
-        <p v-if="selected.result_captured_at">结果同步于 {{ stamp(selected.result_captured_at) }}</p>
+        <p v-if="result">对照结果使用已同步的当期特码；平码对错统计按七个开奖号码匹配。</p>
         <p v-if="selected.before_result">预测在原站未公布结果时保存；开奖后仅补结果，命中情况按已保存的预测计算。</p>
         <p v-else>历史补抓资料，首次采集时原站已公布结果，不代表开奖前的预测。</p>
         <a :href="selected.source" target="_blank" rel="noopener noreferrer">查看资料来源 ↗</a>

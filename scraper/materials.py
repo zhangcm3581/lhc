@@ -94,10 +94,8 @@ def parse_materials(html, today):
             nums = [int(n) for n in re.findall(r'\d+', content)]
             count = 6 - i if i < 6 else (3, 5, 10)[i - 6]
             values = zs if i < 6 else nums
-            if len(values) != count or len(set(values)) != count:
+            if i < 6 and (len(values) != count or len(set(values)) != count):
                 raise ValueError(f'第{issue}期{label}数量或内容异常：{content}')
-            if any(not 1 <= n <= 49 for n in nums) or (i == 5 and len(nums) != 1):
-                raise ValueError(f'第{issue}期号码异常：{content}')
             result = re.fullmatch(rf'开[：:]\s*(?:00|([{ZODIACS}])(\d{{1,2}})(?:错|中|准)?)', result_text)
             if not result or (result[2] and not 1 <= int(result[2]) <= 49):
                 raise ValueError(f'第{issue}期结果异常：{result_text}')
@@ -180,9 +178,9 @@ def results_complete(records, now):
 def run_once(out, source, results=False):
     now = datetime.now(BEIJING)
     existing = load(out)
-    done = results_complete(existing, now) if results else complete(existing, now.date())
+    done = (results_complete(existing, now) and complete(existing, now.date())) if results else complete(existing, now.date())
     if done:
-        log('六肖十码：到期开奖的结果已补齐，跳过请求' if results else f'六肖十码：{now.date()} 的预测资料已保存，跳过请求')
+        log('六肖十码：今日预测和到期开奖的结果已补齐，跳过请求' if results else f'六肖十码：{now.date()} 的预测资料已保存，跳过请求')
         return True
     incoming = get_materials(source, now.date())
     records, changed = merge(existing, incoming, now.isoformat(timespec='seconds'), source)

@@ -25,6 +25,14 @@ class MaterialsTest(unittest.TestCase):
         self.assertIsNone(rows[-1]['rows'][0]['result'])
         self.assertEqual(rows[-1]['rows'][5]['numbers'], [25])
 
+    def test_invalid_main_number_keeps_prediction(self):
+        bad = HTML.replace('主博25', '主博133')
+        self.assertNotEqual(bad, HTML)
+        row = materials.parse_materials(bad, TODAY)[-1]['rows'][5]
+        self.assertEqual(row['numbers'], [133])
+        self.assertEqual(row['zodiacs'], ['马'])
+        self.assertIn('133', row['content'])
+
     def test_year_boundary(self):
         self.assertEqual(materials.issue_date(365, date(2027, 1, 1)), date(2026, 12, 31))
         self.assertEqual(materials.issue_date(1, date(2026, 12, 31)), date(2027, 1, 1))
@@ -32,7 +40,7 @@ class MaterialsTest(unittest.TestCase):
 
     def test_rejects_incomplete_or_bad_data(self):
         for html in ('<html>error</html>', HTML.replace('327期五肖', '328期五肖'),
-                     HTML.replace('25 12 27', '99 12 27'), HTML.replace('马 羊 龙 蛇 鸡 猴', '马 马 龙 蛇 鸡 猴')):
+                     HTML.replace('马 羊 龙 蛇 鸡 猴', '马 马 龙 蛇 鸡 猴')):
             with self.subTest(html=html[:30]), self.assertRaises(ValueError):
                 materials.parse_materials(html, TODAY)
 
@@ -114,7 +122,7 @@ class MaterialsTest(unittest.TestCase):
         records[0]['rows'][0]['result'] = None
         self.assertFalse(materials.results_complete(records, midnight))
 
-    def test_result_sync_skips_network_after_midnight_when_done(self):
+    def test_result_sync_keeps_checking_missing_today_prediction(self):
         records, _ = materials.merge([], materials.parse_materials(HTML, TODAY), 'first', 'source')
         with tempfile.TemporaryDirectory() as tmp, patch.object(materials, 'datetime') as clock:
             clock.now.return_value = datetime(2026, 11, 24, 0, 4, tzinfo=materials.BEIJING)
@@ -127,7 +135,7 @@ class MaterialsTest(unittest.TestCase):
             with patch.object(materials, 'get_materials', return_value=opened) as fetch:
                 self.assertTrue(materials.run_once(out, 'source', results=True))
                 self.assertTrue(materials.run_once(out, 'source', results=True))
-                self.assertEqual(fetch.call_count, 1)
+                self.assertEqual(fetch.call_count, 2)
             self.assertEqual(materials.load(out)[-1]['rows'][0]['zodiacs'], list('马羊龙蛇鸡猴'))
 
     def test_poll_stops_on_success_without_sleep(self):

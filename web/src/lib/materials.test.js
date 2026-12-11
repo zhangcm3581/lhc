@@ -28,3 +28,14 @@ test('未知生肖、重复号码和缺少一肖预测均待同步',()=>{
  }
  assert.equal(materialComparisons([record(341,'?')],[draw(341)],'2026-12-08')[0].status,'missing')
 })
+
+test('单期资料直接使用同期同步特码，不等待或信任原站开奖结果', async () => {
+ const { materialResult } = await import('./materials.js')
+ const r=record(344);r.rows[0].result=null
+ assert.deepEqual(materialResult(r,[draw(344)]),{zodiac:'龙',number:7})
+ r.rows[0].result={zodiac:'马',number:13}
+ assert.deepEqual(materialResult(r,[draw(344)]),{zodiac:'龙',number:7})
+ assert.equal(materialResult(r,[draw(344,'鼠牛虎兔蛇羊龙',2025)]),null)
+ assert.equal(materialResult(r,[{...draw(344),nums:[1,2]}]),null)
+ assert.equal(materialResult(undefined,[]),null)
+})
