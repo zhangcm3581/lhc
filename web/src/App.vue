@@ -24,6 +24,7 @@ const TABS = [
   { key: 'dash', label: '看板', comp: Dashboard },
   { key: 'materials', label: '六肖十码', comp: Materials },
   { key: 'ledger', label: '统计分', comp: Ledger },
+  { key: 'scorebook', label: '积分簿', comp: Ledger },
   { key: 'strategy', label: '策略模拟', comp: Strategy },
   { key: 'miss', label: '未出分析', comp: Missing },
   { key: 'trend', label: '走势图', comp: Trend },
@@ -74,11 +75,12 @@ onMounted(async () => {
 <template>
   <header class="app-head">
     <div class="container">
-      <h1 v-if="tab === 'ledger'">统计分<span class="scope"> · 共享记录</span></h1>
+      <h1 v-if="tab === 'scorebook'">积分簿<span class="scope"> · 分数记录</span></h1>
+      <h1 v-else-if="tab === 'ledger'">统计分<span class="scope"> · 共享记录</span></h1>
       <h1 v-else-if="tab === 'materials'">六肖十码<span class="scope"> · 资料存档</span></h1>
       <h1 v-else>生肖<span class="scope">【{{ scope }}】</span>走势分析</h1>
-      <div v-if="latest && !['materials', 'ledger'].includes(tab)" class="meta">最新 第{{ latest.issue }}期 · {{ latest.date }} · 共 {{ draws.length }} 期</div>
-      <div v-if="!['materials', 'ledger', 'strategy'].includes(tab)" class="filters">
+      <div v-if="latest && !['materials', 'ledger', 'scorebook'].includes(tab)" class="meta">最新 第{{ latest.issue }}期 · {{ latest.date }} · 共 {{ draws.length }} 期</div>
+      <div v-if="!['materials', 'ledger', 'scorebook', 'strategy'].includes(tab)" class="filters">
         <Seg v-if="SHOW_SPECIAL" v-model="scope" :options="[{ value: '特码', label: '特码' }, { value: '平码', label: '平码' }]" block />
         <Seg
           v-model="range"
@@ -102,7 +104,8 @@ onMounted(async () => {
 
   <main class="container main">
     <Strategy v-if="tab === 'strategy'" />
-    <Ledger v-else-if="tab === 'ledger'" />
+    <Ledger v-else-if="tab === 'ledger'" key="ledger" />
+    <Ledger v-else-if="tab === 'scorebook'" key="scorebook" api-base="/api/scorebook" title="积分簿" record-label="积分簿记录" />
     <Materials v-else-if="tab === 'materials'" :draws="draws" :draw-error="error" />
     <p v-else-if="error" class="card">{{ error }}</p>
     <p v-else-if="!draws" class="card muted">加载中…</p>

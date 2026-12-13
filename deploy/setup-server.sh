@@ -137,6 +137,8 @@ for attempt in 1 2 3 4 5; do
 done
 $ledger_ready || fail "账本服务启动失败，请查看 sudo journalctl -u lhc-ledger -n 30"
 
+bash "$APP/deploy/setup-scorebook.sh"
+
 step "5/7 配置网站（新增 $SITE，不改动其他站点）"
 backup=""
 [[ -f $SITE ]] && backup=$(cat $SITE)

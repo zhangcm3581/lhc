@@ -4,6 +4,8 @@ import DatePicker from '../components/DatePicker.vue'
 import ChallengeDialog from '../components/ChallengeDialog.vue'
 import { integerInput, scoreToUnits, beijingToday, issueForDate, totals } from '../lib/ledger.js'
 
+const props = defineProps({ apiBase: { type: String, default: '/api/ledger' }, title: { type: String, default: '统计分' }, recordLabel: { type: String, default: '共享记录' } })
+
 let authEpoch = 0
 const unlocked = ref(false)
 const checking = ref(true)
@@ -36,7 +38,7 @@ watch(day, value => { if (!editing.value) issue.value = issueForDate(value) })
 watch(month, () => { all.value = false })
 
 async function api(path, method = 'GET', body) {
-  const res = await fetch(`/api/ledger/${path}`, { method, credentials: 'same-origin', cache: 'no-store', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
+  const res = await fetch(`${props.apiBase}/${path}`, { method, credentials: 'same-origin', cache: 'no-store', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
   let data
   try { data = await res.json() } catch { throw new Error('记录服务暂未就绪，请稍后重试') }
   if (!res.ok) {
@@ -132,20 +134,20 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <p v-if="checking" class="card muted" role="status">正在连接共享记录…</p>
+  <p v-if="checking" class="card muted" role="status">正在连接{{ recordLabel }}…</p>
   <section v-else-if="!unlocked" class="card unlock">
     <div class="lock-symbol" aria-hidden="true"><svg width="30" height="34" viewBox="0 0 30 34" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="14" width="24" height="17" rx="4"/><path d="M8 14V9a7 7 0 0 1 14 0v5M15 21v4"/></svg></div>
     <h2>输入访问验证码</h2>
-    <p class="muted">输入验证码，查看同一份共享记录</p>
+    <p class="muted">输入验证码，查看{{ recordLabel }}</p>
     <form @submit.prevent="login">
       <label class="sr-only" for="ledger-pin">6 位数字验证码</label>
       <input id="ledger-pin" v-model="pin" class="pin" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]{6}" maxlength="6" placeholder="••••••" required :disabled="busy" aria-describedby="login-error" />
       <p v-if="error" id="login-error" class="error" role="alert">{{ error }}</p>
-      <button class="primary" :disabled="busy || !/^[0-9]{6}$/.test(pin)">{{ busy ? '正在验证…' : '进入统计分' }}</button>
+      <button class="primary" :disabled="busy || !/^[0-9]{6}$/.test(pin)">{{ busy ? '正在验证…' : '进入' + title }}</button>
     </form>
   </section>
   <template v-else>
-    <div class="ledger-toolbar"><span class="small muted">共享记录 · {{ refreshing ? '同步中…' : `${synced} 已同步` }}</span><div><button class="text-button" :disabled="refreshing" @click="refresh()">刷新</button><button class="text-button" :disabled="busy" @click="logout">退出</button></div></div>
+    <div class="ledger-toolbar"><span class="small muted">{{ recordLabel }} · {{ refreshing ? '同步中…' : `${synced} 已同步` }}</span><div><button class="text-button" :disabled="refreshing" @click="refresh()">刷新</button><button class="text-button" :disabled="busy" @click="logout">退出</button></div></div>
     <p v-if="error" class="error card" role="alert">{{ error }}</p>
     <p v-if="notice" class="success small" role="status">{{ notice }}</p>
     <section class="card">
