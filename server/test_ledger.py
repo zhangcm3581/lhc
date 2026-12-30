@@ -171,11 +171,14 @@ class LedgerTest(unittest.TestCase):
         self.request('POST', 'challenges', self.challenge(zodiac='马'))
         self.publish('鼠牛虎兔蛇羊马')
         self.assertEqual(self.request('GET')[1]['records'][0]['amount_cents'], 35000)
-        with self.server.database() as db:
-            db.execute("UPDATE records SET status='pending', amount_cents=0")
+        # 更正开奖结果时直接重算已完成的挑战。
         self.publish()
         row = self.request('GET')[1]['records'][0]
         self.assertEqual((row['status'], row['amount_cents']), ('lost', -50000))
+        self.publish('鼠牛虎兔蛇羊马')
+        for _ in range(2):
+            row = self.request('GET')[1]['records'][0]
+            self.assertEqual((row['status'], row['amount_cents'], row['revision']), ('won', 35000, 4))
 
     def test_challenge_validation_duplicate_and_cutoff(self):
         self.login()

@@ -174,6 +174,10 @@ MATERIALS_LINE="$(( (MIN + 30) % 60 )),$MIN * * * * cd $APP && /usr/bin/python3 
 {
   crontab -u "$RUN_USER" -l 2>/dev/null | grep -vE 'scraper/(scrape|materials)\.py' || true
   echo "$LINE"
+  for BJ_TIME in 23:10 08:10; do
+    read -r M H < <(date -d "TZ=\"Asia/Shanghai\" $BJ_TIME" '+%-M %-H')
+    echo "$M $H * * * cd $APP && /usr/bin/python3 scraper/scrape.py --out $DATA/draws.json >> $DATA/logs/scrape.log 2>&1"
+  done
   echo "$MATERIALS_LINE"
   # 每个时间单独换算，兼容服务器不是东八区；采集脚本检查当天已保存则不请求网站。
   for BJ_TIME in 10:00 12:00 13:00 21:29; do

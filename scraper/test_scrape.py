@@ -3,6 +3,8 @@ import io
 import json
 import sys
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import urllib.error
 from pathlib import Path
 
@@ -44,6 +46,29 @@ MOBILE_HTML = """
 
 
 class ScrapeTest(unittest.TestCase):
+    def test_macau_filters_wrong_game_year_and_duplicates(self):
+        item = dict(expect="2026364", openTime="2026-12-30 21:32:32", type="8", openCode="25,41,14,45,05,17,42")
+        rows = [item, dict(item, type="7", openCode="01,02,03,04,05,06,07"),
+                dict(item, expect="2026363", openTime="2026-12-29", openCode="01,01,03,04,05,06,07"),
+                dict(item, expect="2025365", openTime="2025-12-31")]
+        with patch.object(scrape, "fetch", return_value=json.dumps(dict(result=True, data=rows))):
+            result = scrape.macau_year(2026)
+        self.assertEqual(list(result), [(2026, 364)])
+        self.assertEqual(result[2026, 364]["nums"], [25, 41, 14, 45, 5, 17, 42])
+
+    def test_correction_requires_agreement_and_is_not_new(self):
+        row = dict(date="2024-12-29", issue=364, nums=[25, 41, 14, 45, 5, 17, 42])
+        old = scrape.with_zodiacs(dict(row, nums=[4, 35, 22, 48, 3, 18, 32]), False)
+        with TemporaryDirectory() as d, patch.object(scrape, "macau_year", return_value={scrape.key(row): row}), patch.object(scrape, "fetch_rows") as source:
+            path = Path(d) / "draws.json"
+            scrape.save(path, [old])
+            source.return_value = [old]
+            self.assertEqual(scrape.run_once(path), ([old], []))
+            source.return_value = [row]
+            self.assertEqual(scrape.run_once(path), ([scrape.with_zodiacs(row, False)], []))
+            self.assertEqual(scrape.load(path)[0]["nums"], row["nums"])
+
+
     def test_parse_list(self):
         self.assertEqual(scrape.parse_list(LIST_HTML), [{"date": "2026-09-30", "issue": 273, "nums": [30, 3, 25, 28, 6, 17, 5]}])
 

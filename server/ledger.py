@@ -131,18 +131,20 @@ class LedgerServer(ThreadingHTTPServer):
 
     def sync_results(self):
         with self.database() as db:
-            pending = db.execute("SELECT * FROM records WHERE status='pending'").fetchall()
-            if not pending:
+            challenges = db.execute("SELECT * FROM records WHERE kind='challenge'").fetchall()
+            if not challenges:
                 return
             draws = self.draws()
-            for row in pending:
+            for row in challenges:
                 zodiacs = draws.get((row['year'], row['issue']))
                 if zodiacs is None:
                     continue
                 success = row['zodiac'] in zodiacs
                 score = challenge_gain(row['stake_cents'], row['zodiac']) if success else -row['stake_cents']
-                db.execute("UPDATE records SET amount_cents=?, status=?, revision=revision+1 WHERE id=? AND status='pending'",
-                           (score, 'won' if success else 'lost', row['id']))
+                status = 'won' if success else 'lost'
+                if (row['status'], row['amount_cents']) != (status, score):
+                    db.execute("UPDATE records SET amount_cents=?, status=?, revision=revision+1 WHERE id=? AND revision=?",
+                               (score, status, row['id'], row['revision']))
 
     def service_actions(self):
         if time.monotonic() - self.last_sync >= 30:

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""从 55128.cn 抓取新澳门六合彩开奖记录，合并写入 draws.json。只用标准库，服务器上无需安装依赖。
+"""从 macaujc.com 和 55128.cn 抓取新澳门六合彩开奖记录，合并写入 draws.json。只用标准库，服务器上无需安装依赖。
 
 用法:
   python3 scrape.py                  # 抓最近 30 期，补上缺的（断了超过 30 期会自动按年补）
   python3 scrape.py --wait 22:40     # 定时任务用：每分钟查一次，抓到今天这一期或到 22:40 为止
-  python3 scrape.py --all            # 按年抓 2020 年至今全部数据（已有的期不会被覆盖）
+  python3 scrape.py --all            # 按年抓 2020 年至今全部数据（双源一致时更正已有记录）
   python3 scrape.py --push-test      # 用现有数据发一条测试推送，检查微信能否收到
 
-数据来源：先用电脑版 www.55128.cn；电脑版拒绝访问时（部分云服务器 IP 会被它的 CDN 屏蔽，返回 403）
+数据来源：新澳门六合彩 macaujc2 年度接口，复核源先用电脑版 www.55128.cn；电脑版拒绝访问时（部分云服务器 IP 会被它的 CDN 屏蔽，返回 403）
 自动改用手机版 m.55128.cn。手机版没有开奖日期，按期号推算（期号就是当年第几天，2022 年以来全部符合）。
 
 环境变量：
@@ -257,26 +257,88 @@ def fetch_rows(existing, full):
     return rows
 
 
+def macau_year(year):
+    # macaujc 是另一彩种，21:32 的新澳门六合彩为 macaujc2。
+    payload = json.loads(fetch(f"https://history.macaumarksix.com/history/macaujc2/y/{year}", retries=1))
+    if payload.get("result") is not True or not isinstance(payload.get("data"), list):
+        raise ValueError("新澳门历史接口异常")
+    rows = {}
+    for item in payload["data"]:
+        q = item["expect"]
+        day = item["openTime"][:10]
+        try:
+            if str(item["type"]) != "8" or not re.fullmatch(fr"{year}[0-9]{{3}}", q):
+                continue
+            issue = int(q[4:])
+            if Date.fromisoformat(day).year != year or not 1 <= issue <= 366:
+                raise ValueError("日期或期号不符")
+            if year >= 2022 and date_of_issue(year, issue) != day:
+                raise ValueError("日期与期号不符")
+            nums = [int(n) for n in item["openCode"].split(",")]
+            check_nums(q, nums)
+        except ValueError as exc:
+            log(f"跳过新澳门异常记录 {q}：{exc}")
+            continue
+        row = {"date": day, "issue": issue, "nums": nums}
+        if key(row) in rows and rows[key(row)] != row:
+            raise ValueError(f"新澳门第{q}期有冲突")
+        rows[key(row)] = row
+    return rows
+
+
 def run_once(out, full=False):
     draws = load(out)
     by_key = {key(d): d for d in draws}
-    rows = {key(r): r for r in fetch_rows(draws, full)}  # 最近 30 期和整年数据会有重叠
+    now = datetime.now(BEIJING)
+    start = FIRST_YEAR if full or not draws else min(key(draws[-1])[0], (now - timedelta(days=30)).year)
+    primary = {}
+    for year in range(start, now.year + 1):
+        try:
+            primary.update(macau_year(year))
+        except Exception as exc:
+            log(f"新澳门 {year} 年读取失败：{exc}")
+    try:
+        secondary = {key(r): r for r in fetch_rows(draws, full)}
+    except Exception as exc:
+        if not primary or full or not draws:
+            raise
+        log(f"55128 复核失败：{exc}")
+        secondary = {}
     fresh = []
-    for r in sorted(rows.values(), key=key):
-        have = by_key.get(key(r))
-        if have is None:
-            fresh.append(r)
-        elif have["nums"] != r["nums"]:
-            log(f"第{qi(r)}期：已有号码 {have['nums']}，网站现在是 {r['nums']}，保留已有数据")
-    # 只有零星几期新数据时才和网站标注核对（电脑版要逐期打开详情页，避免大量请求）
-    added = [with_zodiacs(r, check_site=len(fresh) <= 5) for r in fresh]
-    if added:
-        draws = sorted(draws + added, key=key)
+    changed = 0
+    for k in sorted(primary.keys() | secondary.keys()):
+        a, b = primary.get(k), secondary.get(k)
+        row = a or b
+        if row["date"] > now.date().isoformat():
+            continue
+        old = by_key.get(k)
+        if old is None:
+            # 当天不抢录单独的 55128 快讯，等主站发布完整结果。
+            if row["date"] == now.date().isoformat() and (not a or (now.hour, now.minute) < (21, 32)):
+                continue
+            new = with_zodiacs(row, check_site=False)
+            by_key[k] = new
+            if a and b and a["nums"] != b["nums"]:
+                warn(f"第{qi(a)}期来源冲突，采用新澳门 {a['nums']}，55128 为 {b['nums']}")
+            fresh.append(new)
+            log(f"新增 {qi(new)} 来源 {('macaujc2' if a else '55128')} {new['nums']}")
+            continue
+        if not a or not b:
+            continue
+        if a["nums"] != b["nums"] or a["date"] != b["date"] or (k[0] < 2022 and desktop_blocked):
+            if a["nums"] != b["nums"]:
+                log(f"第{qi(a)}期来源冲突，保留原记录：{a['nums']} / {b['nums']}")
+            continue
+        verified = with_zodiacs(a, check_site=False)
+        if old != verified:
+            log(f"双源更正 {old} -> {verified}")
+            by_key[k] = verified
+            changed += 1
+    if fresh or changed:
+        draws = sorted(by_key.values(), key=key)
         save(out, draws)
-        log(f"新增 {len(added)} 期，最新：{draws[-1]['date']} 第{draws[-1]['issue']}期，共 {len(draws)} 期")
-    else:
-        log(f"没有新数据，最新仍是 {draws[-1]['date']} 第{draws[-1]['issue']}期")
-    return draws, added
+    log(f"新增 {len(fresh)} 期，更正 {changed} 期，共 {len(draws)} 期")
+    return draws, fresh
 
 
 def misses(draws, special_only):
@@ -377,7 +439,7 @@ def main():
             push(f"{today} 开奖数据抓取失败", "\n\n".join([
                 f"到北京时间 {args.wait} 仍未抓到 {today} 的开奖。",
                 f"最后一次错误：{last_error}" if last_error else "目标站一直没有更新这一期。",
-                f"如果连续几天都失败，可能是目标站换了域名（当前：{BASE_URL}），请更新 LHC_BASE_URL。",
+                f"请检查 macaujc2 年度接口和复核源 {BASE_URL}。",
             ]))
             sys.exit(1)
         time.sleep(POLL_SECONDS)
