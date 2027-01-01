@@ -57,6 +57,28 @@ class LedgerTest(unittest.TestCase):
     def record(self, **changes):
         return {'date': '2026-11-25', 'issue': 329, 'amount_cents': 15000, **changes}
 
+    def test_settlement_lifecycle(self):
+        self.assertEqual(self.request('POST', 'settlements', {})[0], 401)
+        self.login()
+        for i in range(2):
+            self.request('POST', body=self.record(issue=329+i, amount_cents=15000 if not i else -5000))
+        self.request('POST', 'challenges', self.challenge())
+        body = dict(date='2026-12-04', note='核对', items=[[1, 1], [2, 1]])
+        for items, expected in [([], 400), ([[1, 1], [1, 1]], 400), ([[1, 1], [3, 1]], 409)]:
+            self.assertEqual(self.request('POST', 'settlements', dict(body, items=items))[0], expected)
+        self.assertEqual(self.request('GET')[1]['settlements'], [])
+        self.assertEqual(self.request('POST', 'settlements', body)[0], 200)
+        self.assertEqual(self.request('POST', 'settlements', body)[0], 409)
+        self.assertEqual(self.request('PUT', 'records/1', self.record(revision=2))[0], 409)
+        data = self.request('GET')[1]
+        self.assertEqual(sum(i['amount_cents'] for i in data['settlements'][0]['items']), 10000)
+        for code in (200, 409):
+            self.assertEqual(self.request('POST', 'settlements/1/revoke', {})[0], code)
+        data = self.request('GET')[1]
+        self.assertTrue(data['settlements'][0]['revoked_at'])
+        self.assertTrue(all(r['settlement_id'] is None for r in data['records']))
+        self.assertEqual(self.request('POST', 'settlements', dict(body, items=[[1, 3]]))[0], 200)
+
     def test_auth_and_logout_protect_records(self):
         self.assertEqual(self.request('GET')[0], 401)
         self.assertEqual(self.request('POST', body=self.record())[0], 401)

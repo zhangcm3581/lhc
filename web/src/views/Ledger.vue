@@ -22,7 +22,7 @@ const editor = ref()
 const challenge = ref()
 const today = ref(null)
 const pending = computed(() => filtered.value.filter(r => r.status === 'pending').reduce((sum, r) => sum + r.stake_cents, 0))
-const statusText = r => ({ pending: '进行中', won: '挑战成功', lost: '未通过', manual: '手动' }[r.status] || '手动')
+const statusText = r => ({ pending: '进行中', won: '成功', lost: '未通过', manual: '手动' }[r.status] || '手动')
 const editing = ref(null)
 const day = ref(beijingToday())
 const issue = ref(issueForDate(day.value))
@@ -37,12 +37,56 @@ const signed = cents => `${cents > 0 ? '+' : cents < 0 ? '−' : ''}${points(cen
 watch(day, value => { if (!editing.value) issue.value = issueForDate(value) })
 watch(month, () => { all.value = false })
 
+const batches = ref([])
+const historyTab = ref(false)
+watch(unlocked, value => { if (!value) historyTab.value = false })
+const history = computed(() => batches.value.filter(b => all.value || b.date.startsWith(month.value)))
+const eligible = computed(() => filtered.value.filter(r => !r.settlement_id && r.status !== 'pending'))
+const paid = computed(() => new Map(batches.value.filter(b => !b.revoked_at).flatMap(b => b.items.map(i => [i.id, i.amount_cents]))))
+const settled = computed(() => filtered.value.reduce((v, r) => v + (paid.value.get(r.id) ?? 0), 0))
+const changed = r => r.settlement_id && paid.value.get(r.id) !== r.amount_cents
+const sum = rows => rows.reduce((v, r) => v + r.amount_cents, 0)
+const settlement = ref()
+const choices = ref([])
+const selected = ref([])
+const batch = ref(null)
+const settleDate = ref('')
+const note = ref('')
+const selectedSum = computed(() => sum(batch.value?.items || choices.value.filter(r => selected.value.includes(r.id))))
+function openSettlement(previous = null) {
+  batch.value = previous
+  choices.value = eligible.value.slice()
+  selected.value = []
+  settleDate.value = beijingToday()
+  note.value = formError.value = notice.value = ''
+  fitSettlement()
+  settlement.value.showModal()
+}
+async function confirmSettlement() {
+  if (saving.value) return
+  saving.value = true
+  formError.value = ''
+  try {
+    if (batch.value) {
+      await api('settlements/' + batch.value.id + '/revoke', 'POST', {})
+      notice.value = '已撤销，原记录恢复为待结算'
+    } else {
+      const items = choices.value.filter(r => selected.value.includes(r.id)).map(r => [r.id, r.revision])
+      await api('settlements', 'POST', { date: settleDate.value, note: note.value, items })
+      notice.value = '已登记 ' + items.length + ' 期 · ' + signed(selectedSum.value)
+    }
+    settlement.value.close()
+    await refresh()
+  } catch (e) { formError.value = e.message }
+  finally { saving.value = false }
+}
+
 async function api(path, method = 'GET', body) {
   const res = await fetch(`${props.apiBase}/${path}`, { method, credentials: 'same-origin', cache: 'no-store', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
   let data
   try { data = await res.json() } catch { throw new Error('记录服务暂未就绪，请稍后重试') }
   if (!res.ok) {
-    if (res.status === 401 && path !== 'login') { unlocked.value = false; records.value = []; editor.value?.close(); challenge.value?.close() }
+    if (res.status === 401 && path !== 'login') { unlocked.value = false; records.value = []; batches.value = []; settlement.value?.close(); editor.value?.close(); challenge.value?.close() }
     throw Object.assign(new Error(data.error || '请求失败，请稍后重试'), { status: res.status })
   }
   return data
@@ -54,6 +98,7 @@ async function refresh(initial = false) {
   try {
     const data = await api('records')
     if (epoch !== authEpoch) return
+    batches.value = data.settlements || []
     records.value = data.records
     today.value = data.today
     unlocked.value = true
@@ -75,7 +120,7 @@ async function logout() {
   if (busy.value) return
   authEpoch++
   busy.value = true
-  try { await api('logout', 'POST', {}); unlocked.value = false; records.value = []; notice.value = '' }
+  try { await api('logout', 'POST', {}); unlocked.value = false; records.value = []; batches.value = []; settlement.value?.close(); notice.value = '' }
   catch (e) { error.value = e.message }
   finally { busy.value = false }
 }
@@ -94,6 +139,7 @@ async function openChallenge() {
   challenge.value.open()
 }
 async function challengeSaved(record) {
+  historyTab.value = false
   month.value = record.date.slice(0, 7); all.value = false
   notice.value = '今日挑战已保存，结果同步后自动更新得分'
   await refresh()
@@ -118,15 +164,26 @@ async function save() {
   } catch (e) { formError.value = e.message }
   finally { saving.value = false }
 }
-function syncVisible() { if (unlocked.value && !document.hidden && !saving.value && !busy.value) refresh() }
+function fitSettlement() {
+  const v = window.visualViewport
+  const h = v?.height || window.innerHeight
+  settlement.value?.style.setProperty('--visible', h + 'px')
+  settlement.value?.style.setProperty('--offset', ((v?.offsetTop || 0) + h / 2) + 'px')
+  settlement.value?.querySelector('input:focus')?.scrollIntoView({block: 'nearest'})
+}
+function syncVisible() { if (unlocked.value && !document.hidden && !saving.value && !settlement.value?.open && !busy.value) refresh() }
 let timer
 onMounted(() => {
+  window.visualViewport?.addEventListener('resize', fitSettlement)
+  window.visualViewport?.addEventListener('scroll', fitSettlement)
   refresh(true)
   timer = setInterval(syncVisible, 30000)
   window.addEventListener('focus', syncVisible)
   document.addEventListener('visibilitychange', syncVisible)
 })
 onUnmounted(() => {
+  window.visualViewport?.removeEventListener('resize', fitSettlement)
+  window.visualViewport?.removeEventListener('scroll', fitSettlement)
   clearInterval(timer)
   window.removeEventListener('focus', syncVisible)
   document.removeEventListener('visibilitychange', syncVisible)
@@ -152,22 +209,75 @@ onUnmounted(() => {
     <p v-if="notice" class="success small" role="status">{{ notice }}</p>
     <section class="card">
       <div class="filters"><div class="scope-toggle"><button :class="{ active: !all }" @click="all = false">按月</button><button :class="{ active: all }" @click="all = true">全部</button></div><DatePicker v-model="month" mode="month" label="统计年月" /></div>
-      <div class="summary" :class="{ negative: summary.net < 0 }"><div class="small muted">{{ all ? '全部记录' : `${month.replace('-', ' 年 ')} 月` }} · 净得分</div><strong class="net digits">{{ signed(summary.net) }}</strong><div class="summary-parts"><div><span>累计加分</span><strong class="win digits">{{ points(summary.win) }} 分</strong></div><div><span>累计扣分</span><strong class="loss digits">{{ points(summary.loss) }} 分</strong></div></div></div>
+      <div class="summary" :class="{ negative: summary.net < 0 }"><div class="small muted">{{ all ? '全部记录' : `${month.replace('-', ' 年 ')} 月` }} · 净得分</div><strong class="net digits">{{ signed(summary.net) }}</strong><div class="summary-parts"><div><span>累计加分</span><strong class="win digits">{{ points(summary.win) }} 分</strong></div><div><span>累计扣分</span><strong class="loss digits">{{ points(summary.loss) }} 分</strong></div></div>
+        <div class="summary-parts balances"><div><span>已结算</span><strong>{{ signed(settled) }}</strong></div><div><span>待结算</span><strong class="accent">{{ signed(summary.net - settled) }}</strong></div></div>
+      </div>
+      <p v-if="filtered.some(changed)" class="error">开奖已更正，待结算包含差额。请撤销对应结算后重新登记。</p>
       <p v-if="pending" class="pending-help small muted">进行中 {{ points(pending) }} 分 · 暂不计入净得分</p>
     </section>
-    <div class="list-title"><h2 class="card-title">挑战记录 <span class="small muted">共 {{ filtered.length }} 条</span></h2><button class="primary add" :disabled="refreshing || !today || !!today.reason" @click="openChallenge">＋ 今日挑战</button></div>
+    <div class="actions">
+      <button class="primary outline" :disabled="refreshing || !eligible.length" @click="openSettlement()">登记结算</button>
+      <button class="primary" :disabled="refreshing || !today || !!today.reason" @click="openChallenge">＋ 今日挑战</button>
+    </div>
     <p v-if="today?.reason" class="small muted">{{ today.reason }}</p>
-    <section class="challenge-entries">
-      <div v-if="!filtered.length" class="card empty"><p>这个{{ all ? '记录列表' : '月份' }}还没有记录</p><span class="small muted">选择今日生肖与挑战分，结果同步后自动计分</span></div>
+    <div class="scope-toggle tabs">
+      <button :class="{active: !historyTab}" @click="historyTab = false">分数明细</button>
+      <button :class="{active: historyTab}" @click="historyTab = true">结算记录</button>
+    </div>
+    <section v-if="historyTab" class="challenge-entries">
+      <div class="small muted">按结算日期显示 · 共 {{ history.length }} 笔</div>
+      <article v-for="b in history" :key="b.id" class="card challenge-entry">
+        <div class="record-head"><strong>{{ b.date }}</strong><span class="status" :class="{won: !b.revoked_at}">{{ b.revoked_at ? '已撤销' : '已结算' }}</span>
+          <b :class="b.revoked_at ? 'muted' : sum(b.items) < 0 ? 'loss' : 'win'">{{ signed(sum(b.items)) }}</b></div>
+        <p v-if="b.note" class="small">{{ b.note }}</p>
+        <details><summary>查看 {{ b.items.length }} 期明细</summary>
+          <div v-for="r in b.items" :key="r.id" class="record-head"><span>{{ r.date }} · 第{{ r.issue }}期</span><b>{{ signed(r.amount_cents) }}</b></div>
+          <p class="muted small">登记于 {{ b.created_at.slice(0,16).replace('T',' ') }}</p>
+          <span v-if="b.revoked_at" class="muted small">撤销于 {{ b.revoked_at.slice(0,16).replace('T',' ') }}</span>
+          <button v-else class="edit loss" @click="openSettlement(b)">撤销结算</button>
+        </details>
+      </article>
+      <div v-if="!history.length" class="card empty">暂无结算记录</div>
+    </section>
+    <section v-else class="challenge-entries">
+      <div v-if="!filtered.length" class="card empty">暂无分数记录</div>
       <article v-for="r in filtered" :key="r.id" class="card challenge-entry">
-        <div class="record-head"><strong>{{ r.kind === 'challenge' ? `第 ${r.issue} 期 · ${r.date.slice(5)}` : '历史手动记录' }}</strong><span class="status" :class="r.status">{{ statusText(r) }}</span></div>
-        <template v-if="r.kind === 'challenge'">
-          <div class="record-zodiac">生肖 <strong>{{ r.zodiac }}</strong><span v-if="r.zodiac === '马'" class="small muted"> · 系数 0.7</span></div>
-          <div class="record-scores"><div><span>挑战分</span><strong>{{ points(r.stake_cents) }} 分</strong></div><div><span>得分变化</span><strong :class="r.status === 'pending' ? 'muted' : r.status === 'won' ? 'win' : 'loss'">{{ r.status === 'pending' ? '待揭晓' : signed(r.amount_cents) }}</strong></div></div>
-        </template>
-        <div v-else class="manual-row"><span class="small muted">第 {{ r.issue }} 期 · {{ r.date }}</span><strong :class="r.amount_cents > 0 ? 'win' : 'loss'">{{ signed(r.amount_cents) }}</strong><button class="edit" :aria-label="`编辑 ${r.year} 年第 ${r.issue} 期`" @click="openEditor(r)">编辑</button></div>
+        <div class="record-head"><strong>第{{ r.issue }}期 · {{ all ? r.date : r.date.slice(5) }}</strong>
+          <span class="status" :class="r.status">{{ statusText(r) }}</span>
+          <span v-if="r.status !== 'pending'" class="status" :class="{pending: !r.settlement_id || changed(r)}">{{ changed(r) ? '有差额' : r.settlement_id ? '已结算' : '待结算' }}</span>
+        </div>
+        <div v-if="r.kind === 'challenge'" class="scoreline">
+          <b>{{ r.zodiac }}{{ r.zodiac === '马' ? ' ×0.7' : '' }}</b>
+          <span>挑战分 {{ points(r.stake_cents) }}</span>
+          <span>结果分 <b :class="r.status === 'pending' ? 'muted' : r.status === 'won' ? 'win' : 'loss'">{{ r.status === 'pending' ? '待揭晓' : signed(r.amount_cents) }}</b></span>
+        </div>
+        <div v-else class="manual-row"><span class="small muted">历史手动记录</span><strong :class="r.amount_cents > 0 ? 'win' : 'loss'">{{ signed(r.amount_cents) }}</strong><button v-if="!r.settlement_id" class="edit" @click="openEditor(r)">编辑</button></div>
       </article>
     </section>
+    <dialog ref="settlement" class="editor sheet" aria-labelledby="settle-title" @cancel="saving && $event.preventDefault()">
+      <div class="editor-head"><h2 id="settle-title">{{ batch ? '撤销结算' : '登记结算' }}</h2><button class="close" aria-label="关闭" :disabled="saving" @click="settlement.close()">×</button></div>
+      <fieldset :disabled="saving" class="sheet-body">
+        <div class="record-head"><span>账簿</span><strong>{{ title }}</strong></div>
+        <p v-if="batch">撤销 {{ batch.date }} 登记的 {{ batch.items.length }} 期结算？分数记录会保留，可重新登记。</p>
+        <template v-else>
+          <div class="record-head"><span>结算范围 · 已选 {{ selected.length }} 期</span>
+            <button v-if="choices.length <= 366" class="text-button" @click="selected = selected.length === choices.length ? [] : choices.map(r => r.id)">{{ selected.length === choices.length ? '清空' : '全选' }}</button>
+          </div>
+          <div class="choices">
+            <label v-for="r in choices" :key="r.id"><input v-model="selected" type="checkbox" :value="r.id" />
+              {{ r.date }} · 第{{ r.issue }}期 <b :class="r.amount_cents < 0 ? 'loss' : 'win'">{{ signed(r.amount_cents) }}</b>
+            </label>
+          </div>
+          <div class="date-line">结算日期<DatePicker v-model="settleDate" label="结算日期" /></div>
+          <input v-model="note" maxlength="200" aria-label="备注" placeholder="备注（选填）" />
+        </template>
+      </fieldset>
+      <div class="receipt" :class="selectedSum < 0 ? 'loss' : 'win'">{{ batch ? '原结算' : '本次结算' }} <strong>{{ signed(selectedSum) }}</strong></div>
+      <p v-if="formError" role="alert" class="error">{{ formError }}</p>
+      <div class="actions"><button class="primary outline" :disabled="saving" @click="settlement.close()">取消</button>
+        <button class="primary" :disabled="saving || (!batch && !selected.length)" @click="confirmSettlement">{{ batch ? '确认撤销' : '确认结算' }}</button>
+      </div>
+    </dialog>
     <ChallengeDialog ref="challenge" :today="today" :submit="body => api('challenges', 'POST', body)" @saved="challengeSaved" />
   </template>
   <dialog ref="editor" class="editor" aria-labelledby="ledger-editor-title" @cancel="saving && $event.preventDefault()" @click="$event.target === editor && closeEditor()">
@@ -219,4 +329,30 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }.form-field { min-wi
 .pending-help { text-align: center; margin: 12px 0 0; }
 .challenge-entries { display: grid; gap: 10px; }.challenge-entry { margin: 0; padding: 16px 20px; }.record-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }.status { font-size: 12px; border: 1px solid currentColor; padding: 2px 10px; border-radius: 8px; white-space: nowrap; color: var(--ink-2); }.status.pending { color: var(--accent); background: var(--accent-soft); }.status.won { color: var(--good); }.status.lost { color: var(--hot); }.record-zodiac { font-size: 14px; margin: 6px 0 12px; color: var(--ink-2); }.record-zodiac strong { color: var(--ink); }.record-scores { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); padding-top: 10px; }.record-scores > div { display: flex; justify-content: center; align-items: baseline; gap: 8px; min-width: 0; }.record-scores > div + div { border-left: 1px solid var(--line); }.record-scores span { font-size: 12px; color: var(--ink-2); }.record-scores strong { overflow-wrap: anywhere; }.manual-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }.manual-row > strong { margin-left: auto; }
 @media(max-width: 400px) { .challenge-entry { padding: 14px; }.record-scores > div { gap: 5px; }.record-scores strong { font-size: 14px; }.manual-row { flex-wrap: wrap; } }
+.balances {margin-top:12px}
+.accent,.primary.outline {color:var(--accent)}
+.primary.outline {background:var(--surface);border:1px solid var(--accent)}
+.actions,.tabs {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.actions button {padding:8px}
+.tabs {background:var(--surface);padding:5px}
+.tabs button {min-height:36px;font-size:15px}
+.challenge-entry {padding:12px;overflow-wrap:anywhere}
+.record-head,.scoreline,.choices label,.date-line {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.record-head>strong:first-child {margin-right:auto}
+.status {padding:2px 7px}
+.scoreline {margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:13px}
+.scoreline span:last-child,.choices b {margin-left:auto}
+.scoreline b {font-size:16px}
+details {font-size:14px;margin-top:10px}
+summary {cursor:pointer;color:var(--series)}
+details .record-head {padding:8px 0}
+.sheet[open] {display:flex;flex-direction:column;gap:12px;padding:16px;max-height:calc(var(--visible,100dvh) - 24px);top:var(--offset,0px);bottom:auto;transform:translateY(-50%);margin:0 auto}
+.sheet .editor-head,.sheet .actions,.sheet p {margin:0}
+.sheet-body {overflow:auto;overscroll-behavior:contain;min-height:0;flex:1 1 auto}
+.choices {max-height: min(25dvh,220px);overflow:auto;background:var(--surface-2);border-radius:10px}
+.choices label {min-height:42px;padding:6px 8px;cursor:pointer;font-size:13px}
+.choices input {width:18px;height:18px;accent-color:var(--accent);margin:0}
+.date-line {display:grid;grid-template-columns:auto 1fr;margin:12px 0}
+.receipt {background:var(--surface-2);border-radius:10px;text-align:center;padding:10px;font-size:14px}
+.receipt strong {font-size:21px;margin-left:8px}
 </style>

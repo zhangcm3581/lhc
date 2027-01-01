@@ -56,12 +56,16 @@ def init_storage(directory, pin=None):
             UNIQUE(year, issue))''')
         columns = {row[1] for row in db.execute('PRAGMA table_info(records)')}
         for name, definition in {
+            'settlement_id': 'INTEGER',
             'kind': "TEXT NOT NULL DEFAULT 'manual'",
             'zodiac': 'TEXT', 'stake_cents': 'INTEGER',
             'status': "TEXT NOT NULL DEFAULT 'manual'",
         }.items():
             if name not in columns:
                 db.execute(f'ALTER TABLE records ADD COLUMN {name} {definition}')
+        db.execute("""CREATE TABLE IF NOT EXISTS settlements (
+            id INTEGER PRIMARY KEY, date TEXT NOT NULL, note TEXT NOT NULL,
+            items TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT)""")
     os.chmod(directory / 'ledger.sqlite3', 0o600)
 
 
@@ -204,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
             raise ValueError('请求须为 JSON')
         length = int(self.headers.get('Content-Length', '0'))
-        if not 0 < length <= 4096:
+        if not 0 < length <= 16384:
             raise ValueError('请求大小不正确')
         value = json.loads(self.rfile.read(length))
         if not isinstance(value, dict):
@@ -254,10 +258,17 @@ class Handler(BaseHTTPRequestHandler):
                 today = self.server.today({})
                 today['reason'] = str(exc)
             with self.server.database() as db:
+                db.execute("BEGIN")
+                history = [dict(r, items=json.loads(r['items'])) for r in db.execute(
+                    'SELECT * FROM settlements ORDER BY date DESC, id DESC')]
                 rows = db.execute('SELECT * FROM records ORDER BY date DESC, issue DESC').fetchall()
             if any(row['year'] == int(today['date'][:4]) and row['issue'] == today['issue'] for row in rows):
                 today['reason'] = '本期已有记录，每期只能保存一条'
-            self.respond(200, {'records': [dict(row) for row in rows], 'today': today})
+            self.respond(200, {'settlements': history, 'records': [dict(row) for row in rows], 'today': today})
+        elif path == '/api/ledger/settlements' and self.command == 'POST':
+            self.settle(body)
+        elif re.fullmatch(r'/api/ledger/settlements/[0-9]+/revoke', path) and self.command == 'POST':
+            self.revoke(int(path.split('/')[-2]))
         elif path == '/api/ledger/challenges' and self.command == 'POST':
             self.write_challenge(body)
         elif path == '/api/ledger/records' and self.command == 'POST':
@@ -266,6 +277,55 @@ class Handler(BaseHTTPRequestHandler):
             self.write_record(body, int(path.rsplit('/', 1)[1]))
         else:
             self.respond(404, {'error': '接口不存在'})
+
+    def settle(self, body):
+        day, note, items = body.get('date'), body.get('note', ''), body.get('items')
+        now = beijing_now()
+        if not isinstance(day, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', day):
+            raise ValueError('请选择结算日期')
+        try:
+            when = date.fromisoformat(day)
+        except ValueError:
+            raise ValueError('结算日期无效') from None
+        if when > now.date():
+            raise ValueError('结算日期不能晚于今天')
+        if not isinstance(note, str) or len(note) > 200:
+            raise ValueError('备注最多 200 字')
+        if not isinstance(items, list) or not items or len(items) > 366 or any(
+                not isinstance(i, list) or len(i) != 2 or
+                any(type(v) is not int or not 0 < v < 2**63 for v in i) for i in items):
+            raise ValueError('请选取 1 至 366 条记录')
+        if len(dict(items)) != len(items):
+            raise ValueError('不能重复选择同一期')
+        with self.server.database() as db:
+            db.execute('BEGIN IMMEDIATE')
+            snapshot = []
+            for rid, revision in items:
+                row = db.execute("""SELECT id, date, issue, amount_cents FROM records
+                    WHERE id=? AND revision=? AND settlement_id IS NULL AND status!='pending'""",
+                    (rid, revision)).fetchone()
+                if not row:
+                    self.respond(409, {'error': '记录已变更、进行中或已结算，请刷新后重选'})
+                    return
+                if row['date'] > day:
+                    raise ValueError('结算日期不能早于所选记录')
+                snapshot.append(dict(row))
+            # 保留登记时的分数，后续开奖纠错不改写已发生的结算。
+            sid = db.execute('INSERT INTO settlements(date,note,items,created_at) VALUES (?,?,?,?)',
+                             (day, note.strip(), json.dumps(snapshot), now.isoformat())).lastrowid
+            db.executemany('UPDATE records SET settlement_id=?,revision=revision+1 WHERE id=?',
+                           [(sid, rid) for rid, _ in items])
+        self.respond(200, {'id': sid})
+
+    def revoke(self, sid):
+        with self.server.database() as db:
+            if sid >= 2**63 or not db.execute(
+                    'UPDATE settlements SET revoked_at=? WHERE id=? AND revoked_at IS NULL',
+                    (beijing_now().isoformat(), sid)).rowcount:
+                self.respond(409, {'error': '结算已撤销或不存在，请刷新'})
+                return
+            db.execute('UPDATE records SET settlement_id=NULL,revision=revision+1 WHERE settlement_id=?', (sid,))
+        self.respond(200, {'ok': True})
 
     def login(self, body):
         # nginx 覆盖 X-Real-IP，直连服务仅开放在回环地址。
@@ -329,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                     revision = body.get('revision')
                     if type(revision) is not int or revision < 1:
                         raise ValueError('记录版本不正确，请刷新后重试')
-                    cursor = db.execute('UPDATE records SET date=?, year=?, issue=?, amount_cents=?, revision=revision+1 WHERE id=? AND revision=? AND kind="manual"', (*values, record_id, revision))
+                    cursor = db.execute('UPDATE records SET date=?, year=?, issue=?, amount_cents=?, revision=revision+1 WHERE id=? AND revision=? AND kind="manual" AND settlement_id IS NULL', (*values, record_id, revision))
                     if cursor.rowcount == 0:
                         self.respond(409, {'error': '记录已被其他设备修改，请刷新记录后重新编辑'})
                         return
