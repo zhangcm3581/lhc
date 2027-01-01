@@ -24,3 +24,16 @@ export function lockDialogBackground() {
   update()
   return () => { observer.disconnect(); restore() }
 }
+
+export function positionDrawer(dialog) {
+  if (!dialog) return
+  const viewport = window.visualViewport
+  const height = viewport?.height || window.innerHeight
+  dialog.style.setProperty('--drawer-height', height + 'px')
+  dialog.style.setProperty('--drawer-bottom', ((viewport?.offsetTop || 0) + height) + 'px')
+}
+
+export function outsideDrawer(event) {
+  const rect = event.currentTarget.getBoundingClientRect()
+  return event.clientY < rect.top || event.clientX < rect.left || event.clientX > rect.right
+}

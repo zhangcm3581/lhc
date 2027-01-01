@@ -128,3 +128,30 @@ table.data tr:last-child td { border-bottom: 0; }
 html.dialog-open { overflow: hidden; overscroll-behavior: none; }
 html.dialog-open body { position: fixed; top: var(--dialog-scroll-top); left: 0; right: 0; overflow: hidden; }
 dialog { overscroll-behavior: contain; }
+
+/* 两个账簿共用的底部抽屉，锚定软键盘上方的可视区域。 */
+dialog.ledger-drawer[open] {
+  position: fixed;
+  inset: var(--drawer-bottom, 100dvh) 0 auto;
+  transform: translateY(-100%);
+  margin: 0 auto;
+  width: 100%;
+  max-width: 520px;
+  max-height: calc(var(--drawer-height, 100dvh) - 12px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  border-radius: 22px 22px 0 0;
+  box-shadow: 0 -8px 44px #0002;
+  background: var(--surface);
+  color: var(--ink);
+}
+.ledger-drawer::backdrop { background: #10152266; }
+@media (prefers-reduced-motion: no-preference) {
+  .ledger-drawer[open] { animation: drawer-rise .24s cubic-bezier(.2,.8,.2,1); }
+  .ledger-drawer[open]::backdrop { animation: drawer-dim .2s ease-out; }
+}
+@keyframes drawer-rise { from { transform: translateY(0); } to { transform: translateY(-100%); } }
+@keyframes drawer-dim { from { opacity: 0; } to { opacity: 1; } }

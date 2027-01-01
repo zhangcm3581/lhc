@@ -1,4 +1,5 @@
 <script setup>
+import { positionDrawer, outsideDrawer } from '../lib/dialogScroll.js'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { integerInput, scoreToUnits } from '../lib/ledger.js'
 
@@ -8,10 +9,7 @@ const dialog = ref()
 const content = ref()
 let viewportFrame
 function fitViewport() {
-  const viewport = window.visualViewport
-  const height = viewport?.height || window.innerHeight
-  dialog.value?.style.setProperty('--visible-height', `${height}px`)
-  dialog.value?.style.setProperty('--visible-center', `${(viewport?.offsetTop || 0) + height / 2}px`)
+  positionDrawer(dialog.value)
   cancelAnimationFrame(viewportFrame)
   viewportFrame = requestAnimationFrame(() => {
     const input = dialog.value?.querySelector('input:focus')
@@ -74,7 +72,7 @@ defineExpose({ open, close })
 </script>
 
 <template>
-  <dialog ref="dialog" class="challenge-dialog" aria-labelledby="challenge-title" @cancel="saving && $event.preventDefault()" @click="$event.target === dialog && close()">
+  <dialog ref="dialog" class="ledger-drawer challenge-dialog" aria-labelledby="challenge-title" @cancel="saving && $event.preventDefault()" @click="$event.target === dialog && outsideDrawer($event) && close()">
     <header><h2 id="challenge-title">{{ confirming ? '确认今日挑战' : '今日挑战' }}</h2><button class="close" :disabled="saving" aria-label="关闭今日挑战" @click="close">×</button></header>
     <div ref="content" class="dialog-content">
     <template v-if="!confirming">
@@ -109,11 +107,10 @@ defineExpose({ open, close })
 </template>
 
 <style scoped>
-.challenge-dialog { width: 440px; max-width: calc(100% - 24px); box-sizing: border-box; max-height: calc(var(--visible-height, 100dvh) - 24px); overflow: hidden; padding: 0; position: fixed; inset: var(--visible-center, 50dvh) 0 auto; margin: 0 auto; transform: translateY(-50%); border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 20px 70px #0003; }
-.challenge-dialog[open] { display: flex; flex-direction: column; }
+.challenge-dialog { padding:0; }
 .dialog-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 0 16px; scroll-padding: 12px; }
 footer { flex-shrink: 0; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
-.challenge-dialog::backdrop { background: #0006; }
+
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; padding: 12px 16px; }h2 { font-size: 20px; margin: 0; }
 button { cursor: pointer; font: inherit; }button:disabled { opacity: .5; cursor: default; }.close { border: 0; background: var(--surface-2); border-radius: 50%; width: 32px; height: 32px; font-size: 24px; }
 .today { background: var(--surface-2); padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; }.today p, .help { color: var(--ink-2); font-size: 12px; line-height: 1.5; }.today p { margin: 4px 0 0; }

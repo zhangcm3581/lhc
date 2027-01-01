@@ -1,4 +1,5 @@
 <script setup>
+import { positionDrawer, outsideDrawer } from '../lib/dialogScroll.js'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import DatePicker from '../components/DatePicker.vue'
 import ChallengeDialog from '../components/ChallengeDialog.vue'
@@ -159,10 +160,7 @@ async function save() {
   finally { saving.value = false }
 }
 function fitSettlement() {
-  const v = window.visualViewport
-  const h = v?.height || window.innerHeight
-  settlement.value?.style.setProperty('--visible', h + 'px')
-  settlement.value?.style.setProperty('--offset', ((v?.offsetTop || 0) + h / 2) + 'px')
+  positionDrawer(settlement.value)
   settlement.value?.querySelector('input:focus')?.scrollIntoView({block: 'nearest'})
 }
 function syncVisible() { if (unlocked.value && !document.hidden && !saving.value && !settlement.value?.open && !busy.value) refresh() }
@@ -251,7 +249,7 @@ onUnmounted(() => {
         <div v-else class="manual-row"><span class="small muted">历史手动记录</span><strong :class="r.amount_cents > 0 ? 'win' : 'loss'">{{ signed(r.amount_cents) }}</strong><button v-if="!r.settlement_id" class="edit" @click="openEditor(r)">编辑</button></div>
       </article>
     </section>
-    <dialog ref="settlement" class="editor sheet" aria-labelledby="settle-title" @cancel="saving && $event.preventDefault()">
+    <dialog ref="settlement" class="ledger-drawer sheet" @click.self="!saving && outsideDrawer($event) && settlement.close()" aria-labelledby="settle-title" @cancel="saving && $event.preventDefault()">
       <div class="editor-head">
         <div><h2 id="settle-title">{{ batch ? '撤销结算' : '登记结算' }}</h2>
           <div class="stamp">{{ title }} · {{ batch ? batch.date : registrationDay }}{{ batch ? '' : '（北京时间）' }}</div>
@@ -338,11 +336,10 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }.form-field { min-wi
 details {font-size:14px;margin-top:10px}
 summary {cursor:pointer;color:var(--series)}
 details .record-head {padding:8px 0}
-.sheet[open] {display:flex;flex-direction:column;gap:12px;padding:16px;max-height:calc(var(--visible,100dvh) - 24px);top:var(--offset,0px);bottom:auto;transform:translateY(-50%);margin:0 auto}
 .sheet .editor-head,.sheet .actions,.sheet p {margin:0}
 .sheet-body {overflow:auto;overscroll-behavior:contain;min-height:0;flex:1 1 auto}
 time {font-size:13px;font-weight:400;margin-left:4px}
-.sheet[open] {gap:18px;padding:20px;border:none;border-radius:20px}
+.sheet[open] {gap:18px;padding:20px 20px max(20px,env(safe-area-inset-bottom))}
 .sheet .editor-head {align-items:flex-start}
 .stamp {color:var(--ink-2);font-size:13px;margin-top:4px}
 .settle-input {display:flex;align-items:center;gap:10px;background:var(--surface);padding:0 16px;border-radius:12px;border:1px solid var(--line);color:var(--ink-2)}
@@ -351,5 +348,5 @@ time {font-size:13px;font-weight:400;margin-left:4px}
 .settle-input input::placeholder {font-size:19px;font-weight:400;color:var(--ink-2);opacity:.65}
 .sheet .actions {grid-template-columns:1fr 2fr}
 .sheet .outline {background:var(--surface-2);color:var(--ink-2);border:none}
-@media(max-height:440px){.sheet[open]{gap:10px;padding:14px}}
+@media(max-height:440px){.sheet[open]{gap:10px;padding:14px 14px max(14px,env(safe-area-inset-bottom))}}
 </style>
