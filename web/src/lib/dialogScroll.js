@@ -37,3 +37,13 @@ export function outsideDrawer(event) {
   const rect = event.currentTarget.getBoundingClientRect()
   return event.clientY < rect.top || event.clientX < rect.left || event.clientX > rect.right
 }
+
+// 保持原生模态和滚动锁，直到抽屉滑出屏幕。
+export async function closeDrawer(dialog) {
+  if (!dialog?.open || dialog.classList.contains('leaving')) return
+  dialog.classList.add('leaving')
+  const motion = dialog.getAnimations?.().find(a => a.animationName === 'drawer-exit')
+  if (motion) await motion.finished.catch(() => {})
+  dialog.close()
+  dialog.classList.remove('leaving')
+}

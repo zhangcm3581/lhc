@@ -1,5 +1,5 @@
 <script setup>
-import { positionDrawer, outsideDrawer } from '../lib/dialogScroll.js'
+import { closeDrawer, positionDrawer, outsideDrawer } from '../lib/dialogScroll.js'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import DatePicker from '../components/DatePicker.vue'
 import ChallengeDialog from '../components/ChallengeDialog.vue'
@@ -52,7 +52,7 @@ function openSettlement(previous = null) {
   batch.value = previous
   registrationDay.value = beijingToday()
   settlePoints.value = formError.value = notice.value = ''
-  fitSettlement()
+  positionDrawer(settlement.value)
   settlement.value.showModal()
 }
 async function confirmSettlement() {
@@ -70,7 +70,7 @@ async function confirmSettlement() {
       historyTab.value = true
       notice.value = '已登记 ' + settlementText(amount)
     }
-    settlement.value.close()
+    await closeDrawer(settlement.value)
     await refresh()
   } catch (e) { formError.value = e.message }
   finally { saving.value = false }
@@ -159,9 +159,15 @@ async function save() {
   } catch (e) { formError.value = e.message }
   finally { saving.value = false }
 }
+let settlementFrame
 function fitSettlement() {
-  positionDrawer(settlement.value)
-  settlement.value?.querySelector('input:focus')?.scrollIntoView({block: 'nearest'})
+  if (!settlement.value?.open) return
+  cancelAnimationFrame(settlementFrame)
+  settlementFrame = requestAnimationFrame(() => {
+    positionDrawer(settlement.value)
+    const body = settlement.value?.querySelector('.sheet-body')
+    if (body && body.scrollHeight > body.clientHeight) body.querySelector('input:focus')?.scrollIntoView({block: 'nearest'})
+  })
 }
 function syncVisible() { if (unlocked.value && !document.hidden && !saving.value && !settlement.value?.open && !busy.value) refresh() }
 let timer
@@ -176,6 +182,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.visualViewport?.removeEventListener('resize', fitSettlement)
   window.visualViewport?.removeEventListener('scroll', fitSettlement)
+  cancelAnimationFrame(settlementFrame)
   clearInterval(timer)
   window.removeEventListener('focus', syncVisible)
   document.removeEventListener('visibilitychange', syncVisible)
@@ -249,12 +256,12 @@ onUnmounted(() => {
         <div v-else class="manual-row"><span class="small muted">历史手动记录</span><strong :class="r.amount_cents > 0 ? 'win' : 'loss'">{{ signed(r.amount_cents) }}</strong><button v-if="!r.settlement_id" class="edit" @click="openEditor(r)">编辑</button></div>
       </article>
     </section>
-    <dialog ref="settlement" class="ledger-drawer sheet" @click.self="!saving && outsideDrawer($event) && settlement.close()" aria-labelledby="settle-title" @cancel="saving && $event.preventDefault()">
+    <dialog ref="settlement" class="ledger-drawer sheet" @click.self="!saving && outsideDrawer($event) && closeDrawer(settlement)" aria-labelledby="settle-title" @cancel.prevent="!saving && closeDrawer(settlement)">
       <div class="editor-head">
         <div><h2 id="settle-title">{{ batch ? '撤销结算' : '登记结算' }}</h2>
           <div class="stamp">{{ title }} · {{ batch ? batch.date : registrationDay }}{{ batch ? '' : '（北京时间）' }}</div>
         </div>
-        <button class="close" aria-label="关闭" :disabled="saving" @click="settlement.close()">×</button>
+        <button class="close" aria-label="关闭" :disabled="saving" @click="closeDrawer(settlement)">×</button>
       </div>
       <fieldset :disabled="saving" class="sheet-body">
         <p v-if="batch">确认撤销 {{ batch.created_at.slice(0,16).replace('T',' ') }} 登记的 {{ settlementText(batch.amount_cents) }}？</p>
@@ -264,7 +271,7 @@ onUnmounted(() => {
         </label>
       </fieldset>
       <p v-if="formError" role="alert" class="error">{{ formError }}</p>
-      <div class="actions"><button class="primary outline" :disabled="saving" @click="settlement.close()">取消</button>
+      <div class="actions"><button class="primary outline" :disabled="saving" @click="closeDrawer(settlement)">取消</button>
         <button class="primary" :disabled="saving || (!batch && !settlePoints)" @click="confirmSettlement">{{ batch ? '确认撤销' : '登记' }}</button>
       </div>
     </dialog>

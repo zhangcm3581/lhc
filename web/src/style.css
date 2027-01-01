@@ -27,6 +27,8 @@
   line-height: 1.5;
   color: var(--ink);
   -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -150,8 +152,12 @@ dialog.ledger-drawer[open] {
 }
 .ledger-drawer::backdrop { background: #10152266; }
 @media (prefers-reduced-motion: no-preference) {
-  .ledger-drawer[open] { animation: drawer-rise .24s cubic-bezier(.2,.8,.2,1); }
-  .ledger-drawer[open]::backdrop { animation: drawer-dim .2s ease-out; }
+  .ledger-drawer[open] { animation: drawer-rise .34s cubic-bezier(.22,1,.36,1); }
+  .ledger-drawer[open]::backdrop { animation: drawer-dim .28s ease-out; }
+  .ledger-drawer[open].leaving { animation: drawer-exit .22s cubic-bezier(.4,0,.7,.3) forwards; }
+  .ledger-drawer[open].leaving::backdrop { animation: drawer-dim .22s ease-in reverse forwards; }
 }
+.ledger-drawer.leaving { pointer-events:none; }
+@keyframes drawer-exit { from { transform:translateY(-100%); } to { transform:translateY(0); } }
 @keyframes drawer-rise { from { transform: translateY(0); } to { transform: translateY(-100%); } }
 @keyframes drawer-dim { from { opacity: 0; } to { opacity: 1; } }

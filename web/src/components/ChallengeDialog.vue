@@ -1,5 +1,5 @@
 <script setup>
-import { positionDrawer, outsideDrawer } from '../lib/dialogScroll.js'
+import { closeDrawer, positionDrawer, outsideDrawer } from '../lib/dialogScroll.js'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { integerInput, scoreToUnits } from '../lib/ledger.js'
 
@@ -9,9 +9,10 @@ const dialog = ref()
 const content = ref()
 let viewportFrame
 function fitViewport() {
-  positionDrawer(dialog.value)
+  if (!dialog.value?.open) return
   cancelAnimationFrame(viewportFrame)
   viewportFrame = requestAnimationFrame(() => {
+    positionDrawer(dialog.value)
     const input = dialog.value?.querySelector('input:focus')
     if (!input || !content.value) return
     const box = input.getBoundingClientRect(), area = content.value.getBoundingClientRect()
@@ -43,11 +44,11 @@ const points = n => (n / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2
 function open() {
   snapshot.value = { ...props.today }
   zodiac.value = ''; amount.value = ''; error.value = ''; confirming.value = false
-  fitViewport()
+  positionDrawer(dialog.value)
   dialog.value.showModal()
   nextTick(() => { content.value.scrollTop = 0 })
 }
-function close() { if (!saving.value) dialog.value.close() }
+function close() { if (!saving.value) closeDrawer(dialog.value) }
 function confirm() {
   error.value = ''
   if (!zodiac.value) { error.value = '请选择一个生肖'; return }
@@ -64,7 +65,7 @@ async function save() {
   saving.value = true; error.value = ''
   try {
     const result = await props.submit({ date: snapshot.value.date, issue: snapshot.value.issue, zodiac: zodiac.value, stake_cents: units.value })
-    dialog.value.close(); emit('saved', result.record)
+    await closeDrawer(dialog.value); emit('saved', result.record)
   } catch (e) { error.value = e.message }
   finally { saving.value = false }
 }
@@ -72,7 +73,7 @@ defineExpose({ open, close })
 </script>
 
 <template>
-  <dialog ref="dialog" class="ledger-drawer challenge-dialog" aria-labelledby="challenge-title" @cancel="saving && $event.preventDefault()" @click="$event.target === dialog && outsideDrawer($event) && close()">
+  <dialog ref="dialog" class="ledger-drawer challenge-dialog" aria-labelledby="challenge-title" @cancel.prevent="close" @click="$event.target === dialog && outsideDrawer($event) && close()">
     <header><h2 id="challenge-title">{{ confirming ? '确认今日挑战' : '今日挑战' }}</h2><button class="close" :disabled="saving" aria-label="关闭今日挑战" @click="close">×</button></header>
     <div ref="content" class="dialog-content">
     <template v-if="!confirming">

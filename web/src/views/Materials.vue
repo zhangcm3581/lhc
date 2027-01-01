@@ -164,7 +164,7 @@ const hit = row => result.value && (row.zodiacs.length ? row.zodiacs.includes(re
 <style scoped>
 .view-switch { margin-bottom: 14px; }
 .year { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
-select { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
+select { font: inherit; font-size: 16px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
 .count { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .issue-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; margin: 16px 0 12px; }
 .issue-trigger { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; }
