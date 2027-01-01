@@ -9,7 +9,11 @@ import { materialResult } from '../lib/materials.js'
 const props = defineProps({ draws: Array, drawError: String })
 
 const view = ref('detail')
-function showDetail(value) { issue.value = value; view.value = 'detail' }
+function showDetail(record) {
+  year.value = record.year
+  issue.value = record.issue
+  view.value = 'detail'
+}
 const records = ref([])
 const loading = ref(true)
 const error = ref('')
@@ -52,7 +56,7 @@ const displayRows = computed(() => {
 const syncedResult = record => materialResult(record, props.draws)
 const result = computed(() => syncedResult(selected.value))
 const stamp = value => value?.replace('T', ' ').replace(/\+08:00$/, '')
-watch(year, () => { issue.value = issues.value[0]?.issue ?? 0 })
+watch(year, () => { issue.value = issues.value[0]?.issue ?? 0 }, { flush: 'sync' })
 
 async function load() {
   loading.value = true
@@ -83,7 +87,7 @@ const hit = row => result.value && (row.zodiacs.length ? row.zodiacs.includes(re
   <section v-else-if="!records.length" class="card muted">暂无已保存资料。</section>
   <template v-else>
     <div class="view-switch"><Seg v-model="view" block :options="[{value:'detail',label:'单期资料'},{value:'stats',label:'对错统计'}]" /></div>
-    <MaterialStats v-if="view === 'stats'" v-model:year="year" :records="records" :draws="draws" :draw-error="drawError" @select="showDetail" />
+    <MaterialStats v-if="view === 'stats'" :records="records" :draws="draws" :draw-error="drawError" @select="showDetail" />
     <template v-else>
     <section class="card">
       <div class="card-head">
