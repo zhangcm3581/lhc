@@ -33,6 +33,14 @@ class MaterialsTest(unittest.TestCase):
         self.assertEqual(row['zodiacs'], ['马'])
         self.assertIn('133', row['content'])
 
+    def test_padded_issues_after_new_year(self):
+        for n in (1, 9, 10, 99):
+            html = HTML.replace('327期', f'{n:03d}期')
+            rows = materials.parse_materials(html, date(2027, 1, 1))
+            self.assertEqual([(r['year'], r['issue']) for r in rows], [(2026, 314), (2026, 326), (2027, n)])
+        with self.assertRaises(ValueError):
+            materials.parse_materials(html.replace('099期五肖', '098期五肖'), date(2027, 1, 1))
+
     def test_year_boundary(self):
         self.assertEqual(materials.issue_date(365, date(2027, 1, 1)), date(2026, 12, 31))
         self.assertEqual(materials.issue_date(1, date(2026, 12, 31)), date(2027, 1, 1))

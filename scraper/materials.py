@@ -87,8 +87,13 @@ def parse_materials(html, today):
         rows = []
         results = set()
         for i, (label, content, result_text) in enumerate(table):
-            expected = f'{issue}期{LABELS[i]}' if i < 6 else LABELS[i]
-            if label != expected:
+            # 原站年初使用 001、010 等补零期号，按数值校验各行，仍拒绝串期。
+            if i < 6:
+                prefix, _, name = label.partition('期')
+                valid = re.fullmatch(r'[0-9]{1,3}', prefix) and int(prefix) == issue and name == LABELS[i]
+            else:
+                valid = label == LABELS[i]
+            if not valid:
                 raise ValueError(f'第{issue}期栏目异常：{label}')
             zs = re.findall(f'[{ZODIACS}]', content)
             nums = [int(n) for n in re.findall(r'\d+', content)]
