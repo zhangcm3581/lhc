@@ -285,8 +285,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def settle(self, body):
         amount = body.get('amount_cents')
-        if type(amount) is not int or amount % 100 or not 0 < abs(amount) <= 100_000_000:
-            raise ValueError('请输入非零整数分数，最多 1,000,000 分')
+        if type(amount) is not int or amount % 100 or not 0 < amount <= 100_000_000:
+            raise ValueError('请输入大于 0 的整数分数，最多 1,000,000 分')
         now = beijing_now()
         with self.server.database() as db:
             sid = db.execute("""INSERT INTO settlements(date,note,items,created_at,amount_cents)

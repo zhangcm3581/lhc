@@ -60,13 +60,13 @@ class LedgerTest(unittest.TestCase):
     def test_settlement_lifecycle(self):
         self.assertEqual(self.request('POST', 'settlements', {})[0], 401)
         self.login()
-        for amount in [0, 123, True, '300', 100000100]:
+        for amount in [-5000, 0, 123, True, '300', 100000100]:
             self.assertEqual(self.request('POST', 'settlements', dict(amount_cents=amount))[0], 400)
-        for amount in [15000, -5000]:
+        for amount in [15000, 5000]:
             self.assertEqual(self.request('POST', 'settlements', dict(amount_cents=amount))[0], 200)
         data = self.request('GET')[1]
         self.assertEqual(data['records'], [])
-        self.assertEqual(sum(b['amount_cents'] for b in data['settlements']), 10000)
+        self.assertEqual(sum(b['amount_cents'] for b in data['settlements']), 20000)
         self.assertEqual(data['settlements'][0]['date'], '2026-12-04')
         for code in (200, 409):
             self.assertEqual(self.request('POST', 'settlements/1/revoke', {})[0], code)

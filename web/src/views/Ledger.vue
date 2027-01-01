@@ -45,12 +45,11 @@ const settled = computed(() => totals(history.value.filter(b => !b.revoked_at)).
 const settlement = ref()
 const batch = ref(null)
 const settlePoints = ref('')
-const negative = ref(false)
+const settlementText = cents => (cents / 100).toLocaleString('zh-CN') + ' 分'
 const registrationDay = ref('')
 function openSettlement(previous = null) {
   batch.value = previous
   registrationDay.value = beijingToday()
-  negative.value = false
   settlePoints.value = formError.value = notice.value = ''
   fitSettlement()
   settlement.value.showModal()
@@ -64,11 +63,11 @@ async function confirmSettlement() {
       await api('settlements/' + batch.value.id + '/revoke', 'POST', {})
       notice.value = '已撤销结算'
     } else {
-      const amount = scoreToUnits(settlePoints.value, negative.value ? 'loss' : 'win')
+      const amount = scoreToUnits(settlePoints.value, 'win')
       const result = await api('settlements', 'POST', { amount_cents: amount })
       if (!all.value) month.value = result.date.slice(0, 7)
       historyTab.value = true
-      notice.value = '已登记 ' + signed(amount)
+      notice.value = '已登记 ' + settlementText(amount)
     }
     settlement.value.close()
     await refresh()
@@ -205,7 +204,7 @@ onUnmounted(() => {
     <section class="card">
       <div class="filters"><div class="scope-toggle"><button :class="{ active: !all }" @click="all = false">按月</button><button :class="{ active: all }" @click="all = true">全部</button></div><DatePicker v-model="month" mode="month" label="统计年月" /></div>
       <div class="summary" :class="{ negative: summary.net < 0 }"><div class="small muted">{{ all ? '全部记录' : `${month.replace('-', ' 年 ')} 月` }} · 净得分</div><strong class="net digits">{{ signed(summary.net) }}</strong><div class="summary-parts"><div><span>累计加分</span><strong class="win digits">{{ points(summary.win) }} 分</strong></div><div><span>累计扣分</span><strong class="loss digits">{{ points(summary.loss) }} 分</strong></div></div>
-        <div class="summary-parts balances"><div><span>已结算</span><strong>{{ signed(settled) }}</strong></div><div><span>待结算</span><strong class="accent">{{ signed(summary.net - settled) }}</strong></div></div>
+        <div class="summary-parts balances"><div><span>已结算</span><strong>{{ settlementText(settled) }}</strong></div><div><span>待结算</span><strong class="accent">{{ signed(summary.net - settled) }}</strong></div></div>
       </div>
       <p v-if="pending" class="pending-help small muted">进行中 {{ points(pending) }} 分 · 暂不计入净得分</p>
     </section>
@@ -222,7 +221,7 @@ onUnmounted(() => {
       <div class="small muted">按结算日期显示 · 共 {{ history.length }} 笔</div>
       <article v-for="b in history" :key="b.id" class="card challenge-entry">
         <div class="record-head"><strong>{{ b.date }} <time v-if="!b.items.length" class="muted digits">{{ b.created_at.slice(11,16) }}</time></strong><span class="status" :class="{won: !b.revoked_at}">{{ b.revoked_at ? '已撤销' : '已结算' }}</span>
-          <b :class="b.revoked_at ? 'muted' : b.amount_cents < 0 ? 'loss' : 'win'">{{ signed(b.amount_cents) }}</b></div>
+          <b :class="{ muted: b.revoked_at }">{{ settlementText(b.amount_cents) }}</b></div>
         <p v-if="b.note" class="small">{{ b.note }}</p>
         <details v-if="b.items.length"><summary>查看 {{ b.items.length }} 期明细</summary>
           <div v-for="r in b.items" :key="r.id" class="record-head"><span>{{ r.date }} · 第{{ r.issue }}期</span><b>{{ signed(r.amount_cents) }}</b></div>
@@ -260,18 +259,11 @@ onUnmounted(() => {
         <button class="close" aria-label="关闭" :disabled="saving" @click="settlement.close()">×</button>
       </div>
       <fieldset :disabled="saving" class="sheet-body">
-        <p v-if="batch">确认撤销 {{ batch.created_at.slice(0,16).replace('T',' ') }} 登记的 {{ signed(batch.amount_cents) }}？</p>
-        <template v-else>
-          <div class="signs" role="group" aria-label="结算方向">
-            <button :aria-pressed="!negative" @click="negative = false">＋ 正分</button>
-            <button :aria-pressed="negative" @click="negative = true">− 负分</button>
-          </div>
-          <label class="settle-input">
-            <span :class="negative ? 'loss' : 'win'">{{ negative ? '−' : '+' }}</span>
-            <input :value="settlePoints" @input="settlePoints = integerInput($event, settlePoints)" inputmode="numeric" aria-label="结算分数" placeholder="输入分数" @keyup.enter="confirmSettlement" />
-            分
-          </label>
-        </template>
+        <p v-if="batch">确认撤销 {{ batch.created_at.slice(0,16).replace('T',' ') }} 登记的 {{ settlementText(batch.amount_cents) }}？</p>
+        <label v-else class="settle-input">
+          <input :value="settlePoints" @input="settlePoints = integerInput($event, settlePoints)" inputmode="numeric" aria-label="结算分数" placeholder="输入结算分数" @keyup.enter="confirmSettlement" />
+          分
+        </label>
       </fieldset>
       <p v-if="formError" role="alert" class="error">{{ formError }}</p>
       <div class="actions"><button class="primary outline" :disabled="saving" @click="settlement.close()">取消</button>
@@ -353,16 +345,11 @@ time {font-size:13px;font-weight:400;margin-left:4px}
 .sheet[open] {gap:18px;padding:20px;border:none;border-radius:20px}
 .sheet .editor-head {align-items:flex-start}
 .stamp {color:var(--ink-2);font-size:13px;margin-top:4px}
-.signs {display:flex;gap:4px;background:var(--surface-2);border-radius:12px;padding:4px}
-.signs button {flex:1;border:none;background:none;color:var(--ink-2);font-size:15px;min-height:40px;border-radius:9px}
-.signs [aria-pressed=true] {background:var(--surface);box-shadow:0 1px 5px #0002;color:var(--good);font-weight:650}
-.signs button:last-child[aria-pressed=true] {color:var(--hot)}
-.settle-input {display:flex;align-items:center;gap:10px;margin-top:14px;background:var(--surface);padding:0 16px;border-radius:12px;border:1px solid var(--line);color:var(--ink-2)}
+.settle-input {display:flex;align-items:center;gap:10px;background:var(--surface);padding:0 16px;border-radius:12px;border:1px solid var(--line);color:var(--ink-2)}
 .settle-input:focus-within {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.settle-input span {font-size:26px;font-weight:600}
 .settle-input input {flex:1;font-size:28px;font-weight:650;line-height:1.3;padding:12px 0;background:none;border:none;outline:none;font-variant-numeric:tabular-nums}
 .settle-input input::placeholder {font-size:19px;font-weight:400;color:var(--ink-2);opacity:.65}
 .sheet .actions {grid-template-columns:1fr 2fr}
 .sheet .outline {background:var(--surface-2);color:var(--ink-2);border:none}
-@media(max-height:440px){.sheet[open]{gap:10px;padding:14px}.settle-input{margin-top:8px}}
+@media(max-height:440px){.sheet[open]{gap:10px;padding:14px}}
 </style>
