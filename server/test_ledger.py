@@ -60,24 +60,28 @@ class LedgerTest(unittest.TestCase):
     def test_settlement_lifecycle(self):
         self.assertEqual(self.request('POST', 'settlements', {})[0], 401)
         self.login()
-        for i in range(2):
-            self.request('POST', body=self.record(issue=329+i, amount_cents=15000 if not i else -5000))
-        self.request('POST', 'challenges', self.challenge())
-        body = dict(date='2026-12-04', note='核对', items=[[1, 1], [2, 1]])
-        for items, expected in [([], 400), ([[1, 1], [1, 1]], 400), ([[1, 1], [3, 1]], 409)]:
-            self.assertEqual(self.request('POST', 'settlements', dict(body, items=items))[0], expected)
-        self.assertEqual(self.request('GET')[1]['settlements'], [])
-        self.assertEqual(self.request('POST', 'settlements', body)[0], 200)
-        self.assertEqual(self.request('POST', 'settlements', body)[0], 409)
-        self.assertEqual(self.request('PUT', 'records/1', self.record(revision=2))[0], 409)
+        for amount in [0, 123, True, '300', 100000100]:
+            self.assertEqual(self.request('POST', 'settlements', dict(amount_cents=amount))[0], 400)
+        for amount in [15000, -5000]:
+            self.assertEqual(self.request('POST', 'settlements', dict(amount_cents=amount))[0], 200)
         data = self.request('GET')[1]
-        self.assertEqual(sum(i['amount_cents'] for i in data['settlements'][0]['items']), 10000)
+        self.assertEqual(data['records'], [])
+        self.assertEqual(sum(b['amount_cents'] for b in data['settlements']), 10000)
+        self.assertEqual(data['settlements'][0]['date'], '2026-12-04')
         for code in (200, 409):
             self.assertEqual(self.request('POST', 'settlements/1/revoke', {})[0], code)
-        data = self.request('GET')[1]
-        self.assertTrue(data['settlements'][0]['revoked_at'])
-        self.assertTrue(all(r['settlement_id'] is None for r in data['records']))
-        self.assertEqual(self.request('POST', 'settlements', dict(body, items=[[1, 3]]))[0], 200)
+        self.assertTrue(self.request('GET')[1]['settlements'][1]['revoked_at'])
+
+    def test_legacy_settlement(self):
+        with self.server.database() as db:
+            db.execute('DROP TABLE settlements')
+            db.execute('CREATE TABLE settlements(id INTEGER PRIMARY KEY, date, note, items, created_at, revoked_at)')
+            db.execute('INSERT INTO settlements(id,items) VALUES (1,?)',
+                       (json.dumps([dict(amount_cents=700), dict(amount_cents=-200)]),))
+        init_storage(self.directory)
+        init_storage(self.directory)
+        with self.server.database() as db:
+            self.assertEqual(db.execute('SELECT amount_cents FROM settlements').fetchone()[0], 500)
 
     def test_auth_and_logout_protect_records(self):
         self.assertEqual(self.request('GET')[0], 401)

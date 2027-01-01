@@ -41,24 +41,15 @@ const batches = ref([])
 const historyTab = ref(false)
 watch(unlocked, value => { if (!value) historyTab.value = false })
 const history = computed(() => batches.value.filter(b => all.value || b.date.startsWith(month.value)))
-const eligible = computed(() => filtered.value.filter(r => !r.settlement_id && r.status !== 'pending'))
-const paid = computed(() => new Map(batches.value.filter(b => !b.revoked_at).flatMap(b => b.items.map(i => [i.id, i.amount_cents]))))
-const settled = computed(() => filtered.value.reduce((v, r) => v + (paid.value.get(r.id) ?? 0), 0))
-const changed = r => r.settlement_id && paid.value.get(r.id) !== r.amount_cents
-const sum = rows => rows.reduce((v, r) => v + r.amount_cents, 0)
+const settled = computed(() => totals(history.value.filter(b => !b.revoked_at)).net)
 const settlement = ref()
-const choices = ref([])
-const selected = ref([])
 const batch = ref(null)
-const settleDate = ref('')
-const note = ref('')
-const selectedSum = computed(() => sum(batch.value?.items || choices.value.filter(r => selected.value.includes(r.id))))
+const settlePoints = ref('')
+const negative = ref(false)
 function openSettlement(previous = null) {
   batch.value = previous
-  choices.value = eligible.value.slice()
-  selected.value = []
-  settleDate.value = beijingToday()
-  note.value = formError.value = notice.value = ''
+  negative.value = false
+  settlePoints.value = formError.value = notice.value = ''
   fitSettlement()
   settlement.value.showModal()
 }
@@ -69,11 +60,13 @@ async function confirmSettlement() {
   try {
     if (batch.value) {
       await api('settlements/' + batch.value.id + '/revoke', 'POST', {})
-      notice.value = '已撤销，原记录恢复为待结算'
+      notice.value = '已撤销结算'
     } else {
-      const items = choices.value.filter(r => selected.value.includes(r.id)).map(r => [r.id, r.revision])
-      await api('settlements', 'POST', { date: settleDate.value, note: note.value, items })
-      notice.value = '已登记 ' + items.length + ' 期 · ' + signed(selectedSum.value)
+      const amount = scoreToUnits(settlePoints.value, negative.value ? 'loss' : 'win')
+      const result = await api('settlements', 'POST', { amount_cents: amount })
+      if (!all.value) month.value = result.date.slice(0, 7)
+      historyTab.value = true
+      notice.value = '已登记 ' + signed(amount)
     }
     settlement.value.close()
     await refresh()
@@ -212,11 +205,10 @@ onUnmounted(() => {
       <div class="summary" :class="{ negative: summary.net < 0 }"><div class="small muted">{{ all ? '全部记录' : `${month.replace('-', ' 年 ')} 月` }} · 净得分</div><strong class="net digits">{{ signed(summary.net) }}</strong><div class="summary-parts"><div><span>累计加分</span><strong class="win digits">{{ points(summary.win) }} 分</strong></div><div><span>累计扣分</span><strong class="loss digits">{{ points(summary.loss) }} 分</strong></div></div>
         <div class="summary-parts balances"><div><span>已结算</span><strong>{{ signed(settled) }}</strong></div><div><span>待结算</span><strong class="accent">{{ signed(summary.net - settled) }}</strong></div></div>
       </div>
-      <p v-if="filtered.some(changed)" class="error">开奖已更正，待结算包含差额。请撤销对应结算后重新登记。</p>
       <p v-if="pending" class="pending-help small muted">进行中 {{ points(pending) }} 分 · 暂不计入净得分</p>
     </section>
     <div class="actions">
-      <button class="primary outline" :disabled="refreshing || !eligible.length" @click="openSettlement()">登记结算</button>
+      <button class="primary outline" @click="openSettlement()">登记结算</button>
       <button class="primary" :disabled="refreshing || !today || !!today.reason" @click="openChallenge">＋ 今日挑战</button>
     </div>
     <p v-if="today?.reason" class="small muted">{{ today.reason }}</p>
@@ -228,14 +220,19 @@ onUnmounted(() => {
       <div class="small muted">按结算日期显示 · 共 {{ history.length }} 笔</div>
       <article v-for="b in history" :key="b.id" class="card challenge-entry">
         <div class="record-head"><strong>{{ b.date }}</strong><span class="status" :class="{won: !b.revoked_at}">{{ b.revoked_at ? '已撤销' : '已结算' }}</span>
-          <b :class="b.revoked_at ? 'muted' : sum(b.items) < 0 ? 'loss' : 'win'">{{ signed(sum(b.items)) }}</b></div>
+          <b :class="b.revoked_at ? 'muted' : b.amount_cents < 0 ? 'loss' : 'win'">{{ signed(b.amount_cents) }}</b></div>
         <p v-if="b.note" class="small">{{ b.note }}</p>
-        <details><summary>查看 {{ b.items.length }} 期明细</summary>
+        <details v-if="b.items.length"><summary>查看 {{ b.items.length }} 期明细</summary>
           <div v-for="r in b.items" :key="r.id" class="record-head"><span>{{ r.date }} · 第{{ r.issue }}期</span><b>{{ signed(r.amount_cents) }}</b></div>
           <p class="muted small">登记于 {{ b.created_at.slice(0,16).replace('T',' ') }}</p>
           <span v-if="b.revoked_at" class="muted small">撤销于 {{ b.revoked_at.slice(0,16).replace('T',' ') }}</span>
           <button v-else class="edit loss" @click="openSettlement(b)">撤销结算</button>
         </details>
+        <div v-else class="manual-row">
+          <span class="small muted">登记于 {{ b.created_at.slice(11,16) }}</span>
+          <span v-if="b.revoked_at" class="small muted">撤销于 {{ b.revoked_at.slice(0,16).replace('T',' ') }}</span>
+          <button v-else class="edit loss" @click="openSettlement(b)">撤销结算</button>
+        </div>
       </article>
       <div v-if="!history.length" class="card empty">暂无结算记录</div>
     </section>
@@ -244,7 +241,6 @@ onUnmounted(() => {
       <article v-for="r in filtered" :key="r.id" class="card challenge-entry">
         <div class="record-head"><strong>第{{ r.issue }}期 · {{ all ? r.date : r.date.slice(5) }}</strong>
           <span class="status" :class="r.status">{{ statusText(r) }}</span>
-          <span v-if="r.status !== 'pending'" class="status" :class="{pending: !r.settlement_id || changed(r)}">{{ changed(r) ? '有差额' : r.settlement_id ? '已结算' : '待结算' }}</span>
         </div>
         <div v-if="r.kind === 'challenge'" class="scoreline">
           <b>{{ r.zodiac }}{{ r.zodiac === '马' ? ' ×0.7' : '' }}</b>
@@ -258,24 +254,16 @@ onUnmounted(() => {
       <div class="editor-head"><h2 id="settle-title">{{ batch ? '撤销结算' : '登记结算' }}</h2><button class="close" aria-label="关闭" :disabled="saving" @click="settlement.close()">×</button></div>
       <fieldset :disabled="saving" class="sheet-body">
         <div class="record-head"><span>账簿</span><strong>{{ title }}</strong></div>
-        <p v-if="batch">撤销 {{ batch.date }} 登记的 {{ batch.items.length }} 期结算？分数记录会保留，可重新登记。</p>
-        <template v-else>
-          <div class="record-head"><span>结算范围 · 已选 {{ selected.length }} 期</span>
-            <button v-if="choices.length <= 366" class="text-button" @click="selected = selected.length === choices.length ? [] : choices.map(r => r.id)">{{ selected.length === choices.length ? '清空' : '全选' }}</button>
-          </div>
-          <div class="choices">
-            <label v-for="r in choices" :key="r.id"><input v-model="selected" type="checkbox" :value="r.id" />
-              {{ r.date }} · 第{{ r.issue }}期 <b :class="r.amount_cents < 0 ? 'loss' : 'win'">{{ signed(r.amount_cents) }}</b>
-            </label>
-          </div>
-          <div class="date-line">结算日期<DatePicker v-model="settleDate" label="结算日期" /></div>
-          <input v-model="note" maxlength="200" aria-label="备注" placeholder="备注（选填）" />
-        </template>
+        <p v-if="batch">撤销 {{ batch.date }} 登记的 {{ signed(batch.amount_cents) }}？</p>
+        <label v-else class="settle-input">
+          <button type="button" :class="negative ? 'loss' : 'win'" aria-label="切换正负分" @click="negative = !negative">{{ negative ? '−' : '＋' }}</button>
+          <input :value="settlePoints" @input="settlePoints = integerInput($event, settlePoints)" inputmode="numeric" aria-label="结算分数" placeholder="输入结算分数" @keyup.enter="confirmSettlement" />
+          分
+        </label>
       </fieldset>
-      <div class="receipt" :class="selectedSum < 0 ? 'loss' : 'win'">{{ batch ? '原结算' : '本次结算' }} <strong>{{ signed(selectedSum) }}</strong></div>
       <p v-if="formError" role="alert" class="error">{{ formError }}</p>
       <div class="actions"><button class="primary outline" :disabled="saving" @click="settlement.close()">取消</button>
-        <button class="primary" :disabled="saving || (!batch && !selected.length)" @click="confirmSettlement">{{ batch ? '确认撤销' : '确认结算' }}</button>
+        <button class="primary" :disabled="saving || (!batch && !settlePoints)" @click="confirmSettlement">{{ batch ? '确认撤销' : '登记' }}</button>
       </div>
     </dialog>
     <ChallengeDialog ref="challenge" :today="today" :submit="body => api('challenges', 'POST', body)" @saved="challengeSaved" />
@@ -337,11 +325,11 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }.form-field { min-wi
 .tabs {background:var(--surface);padding:5px}
 .tabs button {min-height:36px;font-size:15px}
 .challenge-entry {padding:12px;overflow-wrap:anywhere}
-.record-head,.scoreline,.choices label,.date-line {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.record-head,.scoreline {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
 .record-head>strong:first-child {margin-right:auto}
 .status {padding:2px 7px}
 .scoreline {margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:13px}
-.scoreline span:last-child,.choices b {margin-left:auto}
+.scoreline span:last-child {margin-left:auto}
 .scoreline b {font-size:16px}
 details {font-size:14px;margin-top:10px}
 summary {cursor:pointer;color:var(--series)}
@@ -349,10 +337,7 @@ details .record-head {padding:8px 0}
 .sheet[open] {display:flex;flex-direction:column;gap:12px;padding:16px;max-height:calc(var(--visible,100dvh) - 24px);top:var(--offset,0px);bottom:auto;transform:translateY(-50%);margin:0 auto}
 .sheet .editor-head,.sheet .actions,.sheet p {margin:0}
 .sheet-body {overflow:auto;overscroll-behavior:contain;min-height:0;flex:1 1 auto}
-.choices {max-height: min(25dvh,220px);overflow:auto;background:var(--surface-2);border-radius:10px}
-.choices label {min-height:42px;padding:6px 8px;cursor:pointer;font-size:13px}
-.choices input {width:18px;height:18px;accent-color:var(--accent);margin:0}
-.date-line {display:grid;grid-template-columns:auto 1fr;margin:12px 0}
-.receipt {background:var(--surface-2);border-radius:10px;text-align:center;padding:10px;font-size:14px}
-.receipt strong {font-size:21px;margin-left:8px}
+.settle-input {display:flex;align-items:center;gap:10px;margin-top:12px}
+.settle-input button {background:var(--surface-2);border:1px solid var(--line);border-radius:10px;font-size:24px;min-width:46px;height:46px}
+.settle-input input {flex:1;font-size:20px}
 </style>

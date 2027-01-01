@@ -66,6 +66,11 @@ def init_storage(directory, pin=None):
         db.execute("""CREATE TABLE IF NOT EXISTS settlements (
             id INTEGER PRIMARY KEY, date TEXT NOT NULL, note TEXT NOT NULL,
             items TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT)""")
+        if 'amount_cents' not in {r[1] for r in db.execute('PRAGMA table_info(settlements)')}:
+            db.execute('ALTER TABLE settlements ADD COLUMN amount_cents INTEGER')
+            for sid, items in db.execute('SELECT id, items FROM settlements').fetchall():
+                total = sum(item['amount_cents'] for item in json.loads(items))
+                db.execute('UPDATE settlements SET amount_cents=? WHERE id=?', (total, sid))
     os.chmod(directory / 'ledger.sqlite3', 0o600)
 
 
@@ -279,43 +284,14 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(404, {'error': '接口不存在'})
 
     def settle(self, body):
-        day, note, items = body.get('date'), body.get('note', ''), body.get('items')
+        amount = body.get('amount_cents')
+        if type(amount) is not int or amount % 100 or not 0 < abs(amount) <= 100_000_000:
+            raise ValueError('请输入非零整数分数，最多 1,000,000 分')
         now = beijing_now()
-        if not isinstance(day, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', day):
-            raise ValueError('请选择结算日期')
-        try:
-            when = date.fromisoformat(day)
-        except ValueError:
-            raise ValueError('结算日期无效') from None
-        if when > now.date():
-            raise ValueError('结算日期不能晚于今天')
-        if not isinstance(note, str) or len(note) > 200:
-            raise ValueError('备注最多 200 字')
-        if not isinstance(items, list) or not items or len(items) > 366 or any(
-                not isinstance(i, list) or len(i) != 2 or
-                any(type(v) is not int or not 0 < v < 2**63 for v in i) for i in items):
-            raise ValueError('请选取 1 至 366 条记录')
-        if len(dict(items)) != len(items):
-            raise ValueError('不能重复选择同一期')
         with self.server.database() as db:
-            db.execute('BEGIN IMMEDIATE')
-            snapshot = []
-            for rid, revision in items:
-                row = db.execute("""SELECT id, date, issue, amount_cents FROM records
-                    WHERE id=? AND revision=? AND settlement_id IS NULL AND status!='pending'""",
-                    (rid, revision)).fetchone()
-                if not row:
-                    self.respond(409, {'error': '记录已变更、进行中或已结算，请刷新后重选'})
-                    return
-                if row['date'] > day:
-                    raise ValueError('结算日期不能早于所选记录')
-                snapshot.append(dict(row))
-            # 保留登记时的分数，后续开奖纠错不改写已发生的结算。
-            sid = db.execute('INSERT INTO settlements(date,note,items,created_at) VALUES (?,?,?,?)',
-                             (day, note.strip(), json.dumps(snapshot), now.isoformat())).lastrowid
-            db.executemany('UPDATE records SET settlement_id=?,revision=revision+1 WHERE id=?',
-                           [(sid, rid) for rid, _ in items])
-        self.respond(200, {'id': sid})
+            sid = db.execute("""INSERT INTO settlements(date,note,items,created_at,amount_cents)
+                VALUES (?, '', '[]', ?, ?)""", (now.date().isoformat(), now.isoformat(), amount)).lastrowid
+        self.respond(200, {'id': sid, 'date': now.date().isoformat()})
 
     def revoke(self, sid):
         with self.server.database() as db:
