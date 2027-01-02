@@ -6,10 +6,10 @@ import Seg from '../components/Seg.vue'
 import DrawBalls from '../components/DrawBalls.vue'
 import { SHOW_SPECIAL } from '../lib/config.js'
 
-const props = defineProps({ draws: Array, scope: String, range: String, start: Number })
+const props = defineProps({ draws: Array, scope: String })
 const bm = computed(() => props.draws.at(-1).bm)
 
-// 显示多少期：默认"全部"，即所选时间范围（今年/全部）内的所有期
+// 显示多少期：默认"全部"，跨年统计所有开奖记录
 const SIZES = [
   { value: 'all', label: '全部' },
   { value: 50, label: '近50期' },
@@ -39,7 +39,7 @@ const toggle = (idx) => (openIdx.value = openIdx.value === idx ? null : idx)
 // 走势网格：开出的格子显示生肖；没开出的格子显示已连续几期未出
 const grid = computed(() => {
   const N = props.draws.length
-  const from = size.value === 'all' ? props.start : Math.max(props.start, N - size.value)
+  const from = size.value === 'all' ? 0 : Math.max(0, N - size.value)
   const miss = Object.fromEntries(ZODIACS.map((z) => [z, 0]))
   const rows = []
   props.draws.forEach((d, i) => {
@@ -79,7 +79,6 @@ const rangeText = computed(() => {
   <section class="card tight">
     <div class="card-head pad">
       <h2 class="card-title">生肖走势图</h2>
-      <span class="card-meta">{{ range }}</span>
     </div>
     <div class="pad"><Seg v-model="size" :options="SIZES" block /></div>
     <p class="range-note pad"><b>{{ rangeText }}</b> · 共 {{ grid.rows.length }} 期 · 点一行看号码</p>
